@@ -9,6 +9,8 @@ single phrase table consumed by both the detector and
 PrototypeStore.classify_feedback. Bridge mirror parity: the dashboard
 fallback (_pulse_shape) computes the identical cell math.
 """
+import itertools
+
 import pytest
 
 from core.settings import DEFAULTS, load, readiness_thresholds
@@ -44,8 +46,31 @@ def _end(tool, status="ok", **kw):
             "duration_ms": 50.0, **kw}
 
 
+_CAPS_SEQ = itertools.count()
+
+
 def _caps(backend, n):
-    return [build_capsule(_end(TOOL), backend=backend) for _ in range(n)]
+    # Distinct vector per capsule (the store dedupes at cosine >0.98):
+    # perturb one component from a running counter so repeated
+    # _caps(b, 1) calls also stay distinct.
+    caps = []
+    for _ in range(n):
+        cap = build_capsule(_end(TOOL), backend=backend)
+        vec = list(cap["vector"] or [])
+        if vec:
+            vec[next(_CAPS_SEQ) % len(vec)] += 1.0
+            cap["vector"] = vec
+        caps.append(cap)
+    return caps
+
+
+def _rel(backend, i):
+    """Distinct prompt-domain relevance vectors for record_tool_end calls
+    (the bank write path requires the prompt vector; capsule vectors are
+    never stored — see prototypes.record_tool_end)."""
+    vec = list(backend.encode([GOAL_TEXT])[0])
+    vec[i % len(vec)] += 1.0
+    return vec
 
 
 def _row(registry, store, backend, goal_text=GOAL_TEXT, capsules=None):
@@ -167,12 +192,30 @@ def test_success_lands_in_good_bank_with_prompt_vector():
     assert store.bank("read_file")["objective_friction"] == []
 
 
+def test_record_tool_end_without_relevance_skips_bank_write():
+    """Cache miss -> no write: capsule operation vectors must never enter
+    the prompt-scored banks (2026-12-05 alignment fix)."""
+    store = PrototypeStore(min_labeled=3)
+    cap_ok = {"tool_name": "read_file", "status": "ok",
+              "vector": [0.0, 1.0], "text": "read_file run ok fast",
+              "ts": 1.0}
+    cap_err = {"tool_name": "read_file", "status": "error",
+               "vector": [0.0, 1.0], "text": "read_file run error fast",
+               "ts": 2.0}
+    assert store.record_tool_end(cap_ok) is None
+    assert store.record_tool_end(cap_err) is None
+    bank = store.bank("read_file")
+    assert bank["good"] == []
+    assert bank["objective_friction"] == []
+    assert bank["friction"] == []
+
+
 def test_objective_failure_never_increments_user_friction(registry, backend):
     store = PrototypeStore(min_labeled=3)
-    for _ in range(3):
+    for i in range(3):
         assert store.record_tool_end(
-            build_capsule(_end(TOOL, status="error"), backend=backend)
-        ) == "objective_friction"
+            build_capsule(_end(TOOL, status="error"), backend=backend),
+            relevance_vector=_rel(backend, i)) == "objective_friction"
     bank = store.bank(TOOL)
     assert len(bank["objective_friction"]) == 3
     assert bank["friction"] == []
@@ -196,9 +239,10 @@ def test_objective_ready_user_provisional_combined_follows_dominant(
     store = PrototypeStore(min_labeled=3)
     for cap in _caps(backend, 1):
         store.add_friction(TOOL, cap)
-    for _ in range(3):
+    for i in range(3):
         store.record_tool_end(
-            build_capsule(_end(TOOL, status="error"), backend=backend))
+            build_capsule(_end(TOOL, status="error"), backend=backend),
+            relevance_vector=_rel(backend, i))
     row = _row(registry, store, backend)
     fric = row["friction"]
     assert fric["user_support"]["count"] == 1
@@ -359,6 +403,49 @@ def test_db_fallback_equals_live_view(agent_env):
     assert fallback["terminal"]["friction"]["objective_state"] == "provisional"
 
 
+def test_context_adaptation_stats(agent_env):
+    """Durable adaptation counters surface in the provenance shape
+    (the dashboard child cannot read the in-memory injection log)."""
+    from pulse import persistence as _pp
+    eng, db = agent_env
+    _pp.record_adaptation_fire("good:terminal", "terminal", ts=100.0)
+    _pp.record_adaptation_fire("good:terminal", "terminal", ts=200.0)
+    _pp.record_adaptation_fire("objective_friction:terminal", "terminal",
+                               ts=300.0)
+    api = _api(db)
+    shape = api._context_shape()
+    ad = shape.get("adaptation") or {}
+    assert ad.get("total") == 3
+    assert (ad.get("by_rule") or {}).get("good:terminal") == 2
+    assert (ad.get("last") or {}).get("ts") == 300.0
+    row = next(r for r in shape["rows"] if r["item"] == "plugin adaptation")
+    assert row.get("applications") == 3
+    assert (row.get("last_application") or {}).get("tool") == "terminal"
+    inj = next(r for r in shape["rows"] if r["item"] == "injected instruction")
+    assert inj["present"] is True and inj.get("applications") == 3
+
+
+def test_trajectory_merge_preserves_vectorless_records(agent_env):
+    """Round-trip: a vectorless operation record (identity descriptor)
+    must survive persist -> fresh-engine merge, or the fresh instance's
+    next persist wipes the ledger (2026-12-06 wipe)."""
+    from engine import Engine
+    from pulse import goal_trajectory as gt
+    from pulse import persistence as _pp
+    eng, db = agent_env
+    rec = gt.OperationRecord(
+        call_id="c1", tool="terminal", operation="terminal", vector=None,
+        ts=100.0, objective_version=1, historical_assessment=None,
+        status="ok", ended_ts=100.5, result_assessment=None,
+        current_assessment=None, historical_category="pending",
+        category="pending")
+    _pp.persist_trajectory(eng._objective, [rec])
+    fresh = Engine()
+    fresh.ensure_pulse_hydrated()
+    assert [o.call_id for o in fresh._trajectory.operations] == ["c1"]
+    assert fresh._trajectory.operations[0].vector is None
+
+
 # --- fixtures mirroring the bridge suite -------------------------------------
 
 @pytest.fixture
@@ -376,8 +463,13 @@ def agent_env(tmp_path):
 
 def _feed(eng, db):
     import time
-    from pulse import feedback
     now = time.time()
+    # Production order: user turn first (populates the prompt cache the
+    # relevance path reads), then tool calls, then feedback association.
+    eng.on_events([
+        {"type": "user_turn", "ts": now,
+         "user_message": "please fix the flaky pulse bridge test"},
+    ])
     eng.on_events([
         {"type": "tool_start", "tool_name": "terminal", "ts": now},
         {"type": "tool_start", "tool_name": "read_file", "ts": now},
@@ -388,11 +480,8 @@ def _feed(eng, db):
         {"type": "tool_end", "tool_name": "read_file", "status": "ok",
          "duration_ms": 10, "ts": now + 0.2},
     ])
-    eng.on_events([
-        {"type": "user_turn", "ts": now + 0.3,
-         "user_message": "please fix the flaky pulse bridge test"},
-    ])
-    feedback.apply_feedback(eng.protos, eng.capsule_state(), "great job")
+    from core import collector
+    collector._apply_explicit_feedback("great job")
     eng.on_events([])
 
 
@@ -428,3 +517,47 @@ def test_engine_reset_rebootstrap_wires_per_category_settings():
     assert eng.protos.readiness_required("good") == 5
     assert eng.protos.readiness_required("objective_friction") == 1
     assert eng.protos.readiness_required("goal") == 3
+
+
+def test_drift_view_folds_recency():
+    """EWMA folding: the rendered trend tracks the recent regime instead
+    of the flat 512-point FIFO mean (raw rows stay untouched)."""
+    from collections import deque
+    from engine import Engine
+    eng = Engine()
+    eng._history = deque(
+        [{"values": {"directness": 0.2}}] * 100
+        + [{"values": {"directness": 0.9}}] * 100, maxlen=512)
+    eng._history_loaded = True
+    view = eng.drift_view()
+    series = view["series"]["directness"]
+    # Visible fold: only the last DRIFT_VIEW_MAX_POINTS survive.
+    assert len(series) == 128
+    assert series[0] == 0.2
+    # Raw mean would be 0.55, raw last point 0.9; the fold lands between.
+    assert 0.40 < series[-1] < 0.60
+
+
+def test_goal_responsiveness_from_signal(agent_env):
+    """GOAL-coupled responsiveness: neutral without evidence, faster
+    when the regime drifts from the objective, calmer when aligned."""
+    from pulse import goal_trajectory as gt
+    eng, db = agent_env
+    assert eng._goal_responsiveness() == 1.0  # empty trajectory
+
+    def _ev_with(assessments):
+        ev = gt.TrajectoryEvaluator()
+        for i, val in enumerate(assessments):
+            ev.operations.append(gt.OperationRecord(
+                call_id=f"c{i}", tool="terminal", operation="terminal",
+                vector=[1.0, 0.0], ts=100.0 + i, objective_version=1,
+                historical_assessment=val, status="ok",
+                ended_ts=100.5 + i, result_assessment=val,
+                current_assessment=val,
+                historical_category="aligned", category="aligned"))
+        return ev
+
+    eng._trajectory = _ev_with([0.9, 0.9])
+    assert eng._goal_responsiveness() == pytest.approx(0.65)  # 2.0-1.5*0.9
+    eng._trajectory = _ev_with([0.1, 0.1])
+    assert eng._goal_responsiveness() == pytest.approx(1.85)  # 2.0-1.5*0.1

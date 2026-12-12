@@ -49,6 +49,14 @@ def agent_env(tmp_path):
 
 
 def _feed_engine(eng, now: float) -> None:
+    # Production order (2026-12-05 alignment): the user turn comes FIRST
+    # so the prompt cache holds the relevance vector the tool_end bank
+    # writes read; feedback goes through the collector, whose relevance
+    # lookup is the same cache. Tool ends before any user turn now SKIP
+    # the bank write (capsule vectors never enter prompt-scored banks).
+    eng.on_events([
+        {"type": "user_turn", "ts": now, "user_message": _PROMPT},
+    ])
     eng.on_events([
         {"type": "tool_start", "tool_name": "terminal", "ts": now},
         {"type": "tool_start", "tool_name": "read_file", "ts": now},
@@ -60,13 +68,11 @@ def _feed_engine(eng, now: float) -> None:
         {"type": "tool_end", "tool_name": "read_file", "status": "ok",
          "duration_ms": 10, "ts": now + 0.2},
     ])
-    eng.on_events([
-        {"type": "user_turn", "ts": now + 0.3, "user_message": _PROMPT},
-    ])
     # Hot-path feedback (the collector's API): labels the most recent
     # capsule, marks the bank dirty — I/O happens on the next worker
     # pass only.
-    feedback.apply_feedback(eng.protos, eng.capsule_state(), "great job")
+    from core import collector
+    collector._apply_explicit_feedback("great job")
     eng.on_events([])
 
 
@@ -84,9 +90,18 @@ def test_agent_side_persists_pulse_state(agent_env):
         assert conn.execute(
             "SELECT calls_completed FROM pulse_tools"
             " WHERE tool_name = 'read_file'").fetchone()[0] == 1
+        # GOOD rows: the read_file tool_end status-slice write plus the
+        # collector's turn-wide feedback credit (both tools used in the
+        # preceding turn share the prompt-derived relevance vector;
+        # the read_file duplicate is deduped, terminal's is new).
         assert conn.execute(
-            "SELECT COUNT(*) FROM pulse_prototypes WHERE bank = 'good'"
-        ).fetchone()[0] == 1  # 'great job' labelled the read_file capsule
+            "SELECT COUNT(*) FROM pulse_prototypes"
+            " WHERE bank = 'good' AND tool_name = 'read_file'"
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT COUNT(*) FROM pulse_prototypes"
+            " WHERE bank = 'good' AND tool_name = 'terminal'"
+        ).fetchone()[0] == 1
         assert conn.execute(
             "SELECT COUNT(*) FROM pulse_prototypes"
             " WHERE bank = 'objective_friction'").fetchone()[0] == 1

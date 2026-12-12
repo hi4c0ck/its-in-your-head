@@ -157,6 +157,14 @@ class PrototypeStore:
             bank = self._bank(str(tool))
             if unique and vec in bank[label]:
                 return None
+            # Dedupe (measured 2026-12-05): near-identical entries add no
+            # evidence — intra-bank cosine was ≈1.000, so "support 8" was
+            # really support 1. The bounded FIFO must hold DIVERSE
+            # prompts; a >0.98 cosine is a true duplicate for support
+            # purposes (genuinely different prompts sit far below it).
+            for existing in bank[label]:
+                if len(existing) == len(vec) and cosine(existing, vec) > 0.98:
+                    return None
             bank[label].append(vec)
             del bank[label][:-self.cap]  # FIFO eviction, keeps newest cap
             if provenance is not None:
@@ -184,16 +192,18 @@ class PrototypeStore:
         this tool call, when the turn cache has one. It is stored in the
         bank instead of the capsule-operation vector so the rule engine
         compares prompt-to-prompt (same text domain); raw prompt text is
-        never stored. Falls back to the capsule vector for legacy callers.
+        never stored. On a cache miss the write is SKIPPED (returns None):
+        the capsule operation vector must never enter a prompt-scored bank
+        (measured 2026-12-05: 27/46 persisted entries were capsule-domain,
+        intra-bank cosine ≈1.0 — evidence pollution, not evidence).
         """
         status = str(capsule.get("status") or "").lower()
         tool = str(capsule.get("tool_name") or "unknown")
         if status in OBJECTIVE_STATUSES:
-            if relevance_vector is not None:
-                self.add(tool, relevance_vector, "objective_friction",
-                         provenance=provenance)
-            else:
-                self.add_objective_friction(tool, capsule)
+            if relevance_vector is None:
+                return None
+            self.add(tool, relevance_vector, "objective_friction",
+                     provenance=provenance)
             return "objective_friction"
         # A successful call is real behavioural evidence: the prompt that
         # led to it landed. Store the SAME prompt-derived relevance vector
@@ -202,11 +212,10 @@ class PrototypeStore:
         # This is the P2 status-slice model; explicit feedback adds a
         # stronger label on top of the same channel.
         if status == "ok":
-            if relevance_vector is not None:
-                self.add(tool, relevance_vector, "good",
-                         provenance=provenance)
-            else:
-                self.add_good(tool, capsule)
+            if relevance_vector is None:
+                return None
+            self.add(tool, relevance_vector, "good",
+                     provenance=provenance)
             return "good"
         return None
 

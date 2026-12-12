@@ -72,8 +72,12 @@ def conflict_state():
 
 def store_state(tool="web_search", space=("tier0-sketch", "v1")):
     store = PrototypeStore(cap=8, min_labeled=3)
-    for _ in range(3):
-        store.add(tool, list(VEC), "good", provenance=space)
+    # Diverse near-VEC entries: the store dedupes at cosine >0.98, so
+    # three identical vectors would count as one piece of evidence.
+    for i in range(3):
+        vec = list(VEC)
+        vec[1 + i] += 0.25
+        store.add(tool, vec, "good", provenance=space)
     return {"prototypes": store}
 
 

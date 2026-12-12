@@ -48,7 +48,10 @@ CAPSULE_FIELDS = frozenset({
 def _valid_operation_descriptor(operation: str) -> bool:
     # Lazy import: core.events owns the schema (single policy); importing
     # at module load would couple pulse <-> core import order.
-    from core import events as _core_events
+    try:
+        from ..core import events as _core_events
+    except Exception:
+        from core import events as _core_events  # type: ignore[no-redef]
     return _core_events.is_canonical_operation(operation)
 
 
@@ -76,7 +79,10 @@ def sanitize_operation(tool_name, args=None, event: dict | None = None) -> str:
     if isinstance(operation, str) and operation \
             and _valid_operation_descriptor(operation):
         return operation
-    from core import events as _core_events
+    try:
+        from ..core import events as _core_events
+    except Exception:
+        from core import events as _core_events  # type: ignore[no-redef]
     return _core_events.sanitize_operation(tool, args)
 
 

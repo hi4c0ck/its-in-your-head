@@ -142,6 +142,22 @@ class Portrait:
         self._pattern_turns = 0
         self._top_pattern: str | None = None
         self._top_streak = 0
+        self.goal_factor = 1.0   # GOAL-coupled responsiveness (engine-set)
+
+    def set_goal_factor(self, factor: float) -> None:
+        """GOAL-coupled responsiveness multiplier (2026-12-06).
+
+        Scales BOTH tracks' step sizes (per-track hard caps still
+        apply). 1.0 = the pinned pre-factor dynamics; the engine
+        derives the factor from the GOAL trajectory signal (alignment
+        vs drift) so the portrait tracks a moving work regime faster
+        and settles calmly in a steady one. Clamped defensively.
+        """
+        try:
+            f = float(factor)
+        except Exception:
+            return
+        self.goal_factor = max(0.25, min(2.5, f))
 
     # -- internal EMA step (interpreted track) --------------------------- #
     def _step(self, track: _Track, targets: dict, cal_conf: dict | None,
@@ -152,8 +168,8 @@ class Portrait:
             o = _clip01(targets[dim])
             old = track.values[dim]
             consistency = 1.0 - abs(o - old)
-            alpha = alpha_for(track.evidence_count, consistency, self.window,
-                              self.base_alpha)
+            alpha = (alpha_for(track.evidence_count, consistency, self.window,
+                               self.base_alpha) * self.goal_factor)
             delta = alpha * (o - old)
             delta = max(-self.max_step, min(self.max_step, delta))
             track.values[dim] = _clip01(old + delta)
@@ -226,7 +242,7 @@ class Portrait:
             conf = self._confidence(centered, dim, agreement=agreement,
                                     support=support, provenance=provenance)
             old = track.values[dim]
-            alpha = self.alpha_max * conf                       # alpha_{d,t}
+            alpha = self.alpha_max * conf * self.goal_factor  # alpha_{d,t}
             gap = target - old
             # Mismatch amplification: a LOW-confidence observation that
             # points far away from the current value gets a bigger call,
@@ -234,8 +250,17 @@ class Portrait:
             # by Q. Near the value the gain is ~1 (linear), and at Q=1 it
             # is exactly 1 -- the pinned strong-signal sequences are intact.
             gain = 1.0 + self.gap_gain * abs(gap) * (1.0 - conf)
-            delta = alpha * gap * gain
+            # Cap the effective step fraction below 1: goal_factor (<=2.5)
+            # times gain can push alpha past 1, which would land exactly
+            # ON the target — a hard 1.0/0.0 when the target is extreme.
+            # The portrait invariant is strictly-interior values.
+            delta = min(alpha * gain, 0.95) * gap
             delta = max(-self.delta_max, min(self.delta_max, delta))
+            # Never overshoot the target: with goal_factor > 1 the raw
+            # step can exceed the gap and clip to a hard 0/1 extreme,
+            # which the long-session invariant forbids (values stay
+            # strictly interior). Cap the step at the gap itself.
+            delta = max(-abs(gap), min(abs(gap), delta))
             track.values[dim] = _clip01(old + delta)
             track.targets[dim] = target
             track.last_resemblance[dim] = r

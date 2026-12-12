@@ -131,6 +131,29 @@ def test_ema_formula_exact():
     assert portrait.alpha_for(0, 1.0, 90) > portrait.alpha_for(0, 0.0, 90)
 
 
+def test_goal_factor_scales_steps():
+    # GOAL-coupled responsiveness (2026-12-06): default 1.0 preserves the
+    # pinned dynamics; the factor scales both tracks' steps (caps apply).
+    def _obs_delta(factor):
+        p = portrait.Portrait()
+        p.set_goal_factor(factor)
+        before = p.snapshot()["values"]["directness"]
+        p.update_observed({"directness": {"S": 0.35, "C": 0.0, "R": 0.35}})
+        return p.snapshot()["values"]["directness"] - before
+
+    assert _obs_delta(1.0) == pytest.approx(2.0 * _obs_delta(0.5))
+
+    def _int_delta(factor):
+        p = portrait.Portrait()
+        p.set_goal_factor(factor)
+        before = p.snapshot()["interpreted"]["values"]["directness"]
+        p.update_interpreted({"directness": 0.9})
+        return p.snapshot()["interpreted"]["values"]["directness"] - before
+
+    assert _int_delta(1.0) == pytest.approx(2.0 * _int_delta(0.5))
+    assert portrait.Portrait().goal_factor == 1.0
+
+
 def test_confidence_in_unit_range_and_distinct_from_resemblance(vecs):
     p = portrait.Portrait()
     p.update_observed_from_text("Give me the short answer, no preamble.",

@@ -163,12 +163,27 @@ def test_empty_good_bank_is_neutral_not_negative(registry, backend):
     assert good["readiness_threshold"] == 3
 
 
+def _distinct_cap(backend, tool, i):
+    """Capsule with a perturbed vector (the store dedupes at cosine
+    >0.98, so identical capsules no longer count as new evidence)."""
+    cap = build_capsule(_end(tool), backend=backend)
+    vec = list(cap["vector"] or [])
+    if vec:
+        vec[i % len(vec)] += 1.0
+        cap["vector"] = vec
+    return cap
+
+
 def test_friction_only_from_labeled_or_objective(registry, backend):
     store = PrototypeStore()
     registry.observe_start("terminal")
     # Tool error alone -> objective-friction only, user friction untouched.
+    # The bank write requires the prompt-domain relevance vector
+    # (2026-12-05: cache miss skips the write entirely).
     err_cap = build_capsule(_end("terminal", status="error"), backend=backend)
-    assert store.record_tool_end(err_cap) == "objective_friction"
+    rel = list(backend.encode(["run git status"])[0])
+    assert store.record_tool_end(
+        err_cap, relevance_vector=rel) == "objective_friction"
     bank = store.bank("terminal")
     assert bank["friction"] == []
     assert len(bank["objective_friction"]) == 1
@@ -212,7 +227,7 @@ def test_positive_feedback_labels_good(backend):
 
 def test_prototypes_bounded_oldest_evicted(backend):
     store = PrototypeStore(cap=2, min_labeled=1)
-    caps = [build_capsule(_end("t"), backend=backend) for _ in range(5)]
+    caps = [_distinct_cap(backend, "t", i) for i in range(5)]
     for cap in caps:
         store.add_good("t", cap)
     bank = store.bank("t")
@@ -224,10 +239,10 @@ def test_unlabeled_stays_learning_until_min_labeled(registry, backend):
     store = PrototypeStore(cap=8, min_labeled=3)
     registry.observe_start("search")
     assert store.state("search") == "learning"
-    for _ in range(2):
-        store.add_good("search", build_capsule(_end("search"), backend=backend))
+    for i in range(2):
+        store.add_good("search", _distinct_cap(backend, "search", i))
     assert store.state("search") == "learning"
-    store.add_good("search", build_capsule(_end("search"), backend=backend))
+    store.add_good("search", _distinct_cap(backend, "search", 2))
     assert store.state("search") == "ready"
     rows = build_matrix(registry, store, goal_text="search the web", backend=backend)
     assert rows[0]["state"] == "ready"

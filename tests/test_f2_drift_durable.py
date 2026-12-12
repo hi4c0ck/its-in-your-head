@@ -190,10 +190,18 @@ def test_retention_pruned_on_write_and_rehydrate_capped(_tmp_db):
     finally:
         conn.close()
 
-    # Rehydrate of an over-cap table still respects the deque bound and
-    # yields the most recent entries in order.
+    # Rehydrate of an over-cap table still respects the deque bound; the
+    # drift VIEW is the folded last-128 window (2026-12-06), raw rows
+    # stay at the 512 cap in the deque/DB.
     eng2 = _eng()
+    import engine as _engine_mod
     view = eng2.drift_view()
-    assert all(len(s) == migration.PORTRAIT_HISTORY_MAX
+    assert len(eng2._history) == migration.PORTRAIT_HISTORY_MAX
+    assert all(len(s) == _engine_mod.DRIFT_VIEW_MAX_POINTS
                for s in view["series"].values())
-    assert view["series"]["directness"][-1] == 0.5  # the new write is last
+    # The view is EWMA-folded: the last point is the fold of the final
+    # raw 0.5 toward the previous folded point (not the raw 0.5 itself).
+    import math as _math
+    _a = 1.0 - _math.exp(-_math.log(2.0) / _engine_mod.DRIFT_FOLD_HALF_LIFE_TURNS)
+    _s = view["series"]["directness"]
+    assert _s[-1] == _a * 0.5 + (1.0 - _a) * _s[-2]

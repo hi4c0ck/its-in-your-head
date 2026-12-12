@@ -28,6 +28,12 @@ def main() -> None:
 
     eng = engine.get_engine()
     now = time.time()
+    # Production order: user turn first (populates the prompt cache the
+    # relevance path reads), then tool calls, then feedback association.
+    eng.on_events([
+        {"type": "user_turn", "ts": now,
+         "user_message": "please fix the flaky pulse bridge test"},
+    ])
     eng.on_events([
         {"type": "tool_start", "tool_name": "terminal", "ts": now},
         {"type": "tool_start", "tool_name": "read_file", "ts": now},
@@ -39,15 +45,11 @@ def main() -> None:
         {"type": "tool_end", "tool_name": "read_file", "status": "ok",
          "duration_ms": 10, "ts": now + 0.2},
     ])
-    eng.on_events([
-        {"type": "user_turn", "ts": now + 0.3,
-         "user_message": "please fix the flaky pulse bridge test"},
-    ])
-    # Hot-path feedback (the collector's API): labels the most recent
-    # in-memory capsule and marks the bank dirty — no file I/O here; the
-    # next worker pass persists it.
-    from pulse import feedback
-    feedback.apply_feedback(eng.protos, eng.capsule_state(), "great job")
+    # Hot-path feedback (the collector's association API): shares the
+    # preceding turn's prompt vector across the turn's tools and marks
+    # the bank dirty — no file I/O here; the next worker pass persists it.
+    from core import collector
+    collector._apply_explicit_feedback("great job")
     eng.on_events([])  # worker pass: dirty banks + goal vector persist
     print("agent done")
 

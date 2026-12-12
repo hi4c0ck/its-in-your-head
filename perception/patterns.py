@@ -570,7 +570,8 @@ def score_turn(prompt_vector, reaction_vector, bank: dict) -> dict:
     """Score one turn against the pattern bank (deterministic, cosine-only).
 
     Returns {"patterns": [...], "dim_signals": {...}}. Patterns are sorted
-    by agent_affinity descending, None-valued entries last. ``evidence`` is
+    by prompt_affinity descending (user side; agent fallback),
+    None-valued entries last. ``evidence`` is
     always 0 here (the engine accumulates) and ``confidence`` is None
     (filled by the caller from accumulated evidence).
     """
@@ -600,17 +601,19 @@ def score_turn(prompt_vector, reaction_vector, bank: dict) -> dict:
             "agent_affinity": agent_affinity,
         })
 
-    scored = [e["agent_affinity"] for e in entries if e["agent_affinity"] is not None]
+    scored = [e["prompt_affinity"] for e in entries
+              if e["prompt_affinity"] is not None]
     patterns = []
     for e in entries:
         agent = e["agent_affinity"]
-        if agent is None or len(scored) < 2:
+        prompt = e["prompt_affinity"]
+        if prompt is None or len(scored) < 2:
             margin = None
         else:
             # max over OTHER patterns: drop one occurrence of self
             rest = list(scored)
-            rest.remove(agent)
-            margin = agent - max(rest) if rest else None
+            rest.remove(prompt)
+            margin = prompt - max(rest) if rest else None
         amplification = None if (agent is None or e["prompt_affinity"] is None) \
             else agent - e["prompt_affinity"]
         patterns.append({
@@ -623,13 +626,14 @@ def score_turn(prompt_vector, reaction_vector, bank: dict) -> dict:
             "confidence": None,
         })
 
-    # P1 mode fix: rank by agent affinity when it exists, else fall back to
-    # prompt affinity. In prompt-only mode every agent affinity is None, so
-    # the old key (None-last, -(agent or 0)) collapsed all entries to the
-    # same score and retained bank order — misleading. Falling back to
-    # prompt_affinity ranks the prompt-only list by actual prompt similarity.
-    patterns.sort(key=lambda p: (-((p["agent_affinity"] if p["agent_affinity"]
-                                    is not None else p["prompt_affinity"])
+    # Rank by prompt affinity (the USER side) so the pattern table and
+    # rank-1 evidence reflect the user's pattern mix, not the agent's
+    # reasoning style. Agent affinity stays the amplification column
+    # (agent - prompt). Prompt-only mode (reaction None) ranks the same
+    # way; agent is only the fallback when prompt affinity is None.
+    # (Supersedes the P1 agent-first ranking, 2026-12-06.)
+    patterns.sort(key=lambda p: (-((p["prompt_affinity"] if p["prompt_affinity"]
+                                     is not None else p["agent_affinity"])
                                    or 0.0),))
 
     dim_signals = {

@@ -75,6 +75,13 @@ def _user_turn_via_collector(text, eng, turn_id="t9"):
         user_message=text, turn_id=turn_id, session_id="s1")
 
 
+def _user_turn(eng, turn_id="t1", ts=999.0, text="please fix the failing test"):
+    """Feed a user turn through the engine (populates the prompt cache
+    the relevance path reads) — production order: turn, tools, feedback."""
+    eng.on_events([{"type": "user_turn", "ts": ts, "turn_id": turn_id,
+                    "user_message": text}])
+
+
 # --- reasoning -> interpreted portrait ------------------------------------
 
 def test_reasoning_seg_moves_interpreted_off_neutral():
@@ -194,43 +201,62 @@ def test_detect_feedback_negative_outranks_positive():
     assert detect_feedback("good job but still broken") == "friction"
 
 
+def test_detect_feedback_russian_phrases():
+    # Russian family (2026-12-06): dissatisfaction in the owner's working
+    # language must label friction; negative outranks positive.
+    assert detect_feedback("я очень недоволен") == "friction"
+    assert detect_feedback("что за хуйня, всё сломалось") == "friction"
+    assert detect_feedback("это не работает, переделай") == "friction"
+    assert detect_feedback("не работает, но спасибо за попытку") == "friction"
+    assert detect_feedback("не понял, поясни попроще") == "friction"
+    assert detect_feedback("спасибо, отлично") == "good"
+    assert detect_feedback("починил, спасибо") == "good"
+    assert detect_feedback("понял, спасибо") == "good"
+    # Word-boundary safety: "неплохо" must not read as friction "плохо".
+    assert detect_feedback("неплохо вышло") is None
+
+
 # --- feedback -> prototypes (collector seam) -------------------------------
 
 def test_positive_utterance_credits_all_tools_in_preceding_turn():
     eng = _eng()
+    _user_turn(eng, turn_id="t1", ts=999.0)
+    prompt_vec = eng._lookup_prompt_vector("t1")
     eng.on_events([_tool_end(tool="read_file", ts=1000.0),
                    _tool_end(tool="terminal", ts=1001.0)])
-    caps = eng.capsule_state()
-    read_vec = caps["read_file"][-1]["vector"]
-    term_vec = caps["terminal"][-1]["vector"]
     _user_turn_via_collector("thanks, that worked", eng)
     # One reaction to an assistant turn credits the distinct tools that
-    # turn used; it is not a single last-capsule lottery.
-    assert eng.protos.bank("terminal")["good"] == [term_vec]
-    assert eng.protos.bank("read_file")["good"] == [read_vec]
+    # turn used with the turn's PROMPT vector (2026-12-06: capsule
+    # operation vectors never enter prompt-scored banks); it is not a
+    # single last-capsule lottery.
+    assert eng.protos.bank("terminal")["good"] == [prompt_vec]
+    assert eng.protos.bank("read_file")["good"] == [prompt_vec]
     assert eng.protos.labeled_count("terminal") == 1
     assert eng.protos.labeled_count("read_file") == 1
 
 
 def test_negative_utterance_records_friction():
     eng = _eng()
+    _user_turn(eng, turn_id="t1", ts=999.0)
+    prompt_vec = eng._lookup_prompt_vector("t1")
     eng.on_events([_tool_end(tool="read_file")])
-    vec = eng.capsule_state()["read_file"][-1]["vector"]
     _user_turn_via_collector("still broken", eng)
-    assert eng.protos.bank("read_file")["friction"] == [vec]
+    assert eng.protos.bank("read_file")["friction"] == [prompt_vec]
     # The successful tool_end itself is behavioural GOOD evidence; explicit
     # friction is a separate label, never a rewrite of that success.
-    assert eng.protos.bank("read_file")["good"] == [vec]
+    assert eng.protos.bank("read_file")["good"] == [prompt_vec]
 
 
 def test_followup_records_no_explicit_label():
     eng = _eng()
+    _user_turn(eng, turn_id="t1", ts=999.0)
+    prompt_vec = eng._lookup_prompt_vector("t1")
     eng.on_events([_tool_end(tool="read_file")])
     _user_turn_via_collector("now run the tests", eng)
     # A successful call still lands in GOOD (behavioural evidence); the
     # neutral follow-up adds no USER label of its own.
     assert eng.protos.labeled_count("read_file") == 1
-    assert len(eng.protos.bank("read_file")["good"]) == 1
+    assert eng.protos.bank("read_file")["good"] == [prompt_vec]
     assert eng.protos.bank("read_file")["friction"] == []
 
 
@@ -243,6 +269,8 @@ def test_feedback_without_capsule_records_nothing():
 def test_detector_fault_degrades_to_observer_only(monkeypatch):
     import core.collector as collector
     eng = _eng()
+    _user_turn(eng, turn_id="t1", ts=999.0)
+    prompt_vec = eng._lookup_prompt_vector("t1")
     eng.on_events([_tool_end(tool="read_file")])
 
     def _boom(text):
@@ -253,30 +281,33 @@ def test_detector_fault_degrades_to_observer_only(monkeypatch):
     # The successful call still lands GOOD; the faulted detector adds
     # nothing further (no duplicate, no crash).
     assert eng.protos.labeled_count("read_file") == 1
-    assert len(eng.protos.bank("read_file")["good"]) == 1
+    assert eng.protos.bank("read_file")["good"] == [prompt_vec]
 
 
 def test_feedback_credits_all_distinct_turn_tools():
     eng = _eng()
+    _user_turn(eng, turn_id="t1", ts=999.0)
+    prompt_vec = eng._lookup_prompt_vector("t1")
     eng.on_events([_tool_end(tool="read_file", ts=1000.0),
                    _tool_end(tool="terminal", ts=1001.0),
                    _tool_end(tool="search_files", ts=1002.0)])
-    caps = eng.capsule_state()
     _user_turn_via_collector("you fixed it", eng)
     for tool in ("read_file", "terminal", "search_files"):
-        vec = caps[tool][-1]["vector"]
-        assert eng.protos.bank(tool)["good"] == [vec]
+        assert eng.protos.bank(tool)["good"] == [prompt_vec]
         assert eng.protos.labeled_count(tool) == 1
 
 
 def test_feedback_ignores_tools_from_earlier_turns():
     eng = _eng()
+    _user_turn(eng, turn_id="t0", ts=998.0, text="first task please")
+    eng.on_events([_tool_end(tool="read_file", ts=1000.0, turn_id="t0")])
+    _user_turn(eng, turn_id="t1", ts=1000.5, text="second task please")
+    vec0 = eng._lookup_prompt_vector("t0")
+    vec1 = eng._lookup_prompt_vector("t1")
     eng.on_events([
-        _tool_end(tool="read_file", ts=1000.0, turn_id="t0"),
         _tool_end(tool="terminal", ts=1001.0, turn_id="t1"),
         _tool_end(tool="search_files", ts=1002.0, turn_id="t1"),
     ])
-    caps = eng.capsule_state()
     before = {t: len(eng.protos.bank(t)["good"])
               for t in ("read_file", "terminal", "search_files")}
     assert all(n == 1 for n in before.values())  # successful calls only
@@ -286,6 +317,6 @@ def test_feedback_ignores_tools_from_earlier_turns():
     # Earlier-turn tool got no extra credit; the t1 tools were already
     # GOOD from their own successful calls and are deduplicated.
     assert after == before
-    for tool in ("read_file", "terminal", "search_files"):
-        vec = caps[tool][-1]["vector"]
-        assert eng.protos.bank(tool)["good"] == [vec]
+    assert eng.protos.bank("read_file")["good"] == [vec0]
+    assert eng.protos.bank("terminal")["good"] == [vec1]
+    assert eng.protos.bank("search_files")["good"] == [vec1]

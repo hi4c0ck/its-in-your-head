@@ -121,7 +121,7 @@ def test_competitor_margin_large_for_far_pattern():
     out = patterns.score_turn([1.0, 0.0], [1.0, 0.0], _hand_bank())
     top = {p["name"]: p for p in out["patterns"]}["alpha"]
     assert top["margin"] == pytest.approx(1.0)
-    assert out["patterns"][0]["name"] == "alpha"  # sorted agent desc
+    assert out["patterns"][0]["name"] == "alpha"  # sorted prompt desc
 
 
 # -- confidence fusion ------------------------------------------------------- #
@@ -153,8 +153,9 @@ def test_reaction_none_scores_prompt_side_only():
     out = patterns.score_turn([1.0, 0.0], None, _hand_bank())
     assert out["patterns"] and all(p["agent_affinity"] is None
                                    for p in out["patterns"])
-    assert all(p["margin"] is None and p["amplification"] is None
-               for p in out["patterns"])
+    assert all(p["amplification"] is None for p in out["patterns"])
+    # Margin is prompt-based (2026-12-06): defined in prompt-only mode.
+    assert all(isinstance(p["margin"], float) for p in out["patterns"])
     assert all(p["prompt_affinity"] is not None for p in out["patterns"])
     assert all(p["evidence"] == 0 and p["confidence"] is None
                for p in out["patterns"])

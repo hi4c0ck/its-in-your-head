@@ -40,6 +40,11 @@ def env(tmp_path):
 
 
 def _feed(eng, now):
+    # Production order: the user turn lands first (populating the prompt
+    # cache the relevance path reads), then tool calls run against it.
+    eng.on_events([
+        {"type": "user_turn", "ts": now, "user_message": _PROMPT},
+    ])
     eng.on_events([
         {"type": "tool_start", "tool_name": "terminal", "ts": now},
         {"type": "tool_start", "tool_name": "read_file", "ts": now},
@@ -50,10 +55,8 @@ def _feed(eng, now):
         {"type": "tool_end", "tool_name": "read_file", "status": "ok",
          "duration_ms": 10, "ts": now + 0.2},
     ])
-    eng.on_events([
-        {"type": "user_turn", "ts": now + 0.3, "user_message": _PROMPT},
-    ])
-    feedback.apply_feedback(eng.protos, eng.capsule_state(), "great job")
+    from core import collector
+    collector._apply_explicit_feedback("great job")
     eng.on_events([])
 
 
@@ -121,12 +124,11 @@ def test_feedback_before_first_poll_associates_correctly(env):
     # Simulate persisted capsule being the most recent: hydration must
     # run inside collector._apply_explicit_feedback before association.
     collector._apply_explicit_feedback("great job")
-    # The restored read_file capsule should have been labelled good
-    # (most recent capsule across tools by ts).
+    # Hydration ran inside the association call (the bank below is
+    # restored state). The cold engine has no cached prompt vector, so
+    # the association stores nothing (never the capsule operation
+    # vector) — the single hydrated prompt-domain GOOD sample remains.
     assert fresh.protos.bank("read_file")["good"], "feedback must associate"
-    # The restored GOOD bank already holds this prompt vector from the
-    # successful tool_end; explicit feedback is deduplicated (unique=True),
-    # so hydration must NOT create a second copy.
     assert len(fresh.protos.bank("read_file")["good"]) == 1
 
 

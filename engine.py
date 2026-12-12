@@ -20,6 +20,7 @@ gateway, top-level under tests.
 from __future__ import annotations
 
 import logging
+import math
 import struct
 import threading
 import time
@@ -71,6 +72,9 @@ NEUTRAL_MORPHOLOGY: dict = {
 }
 
 DRIFT_MAX = 512            # bounded in-memory portrait history rows
+DRIFT_FOLD_HALF_LIFE_TURNS = 128  # EWMA folding horizon for drift_view
+                                  # (recent regime dominates the trend)
+DRIFT_VIEW_MAX_POINTS = 128       # visible window: last N folded points
 CAPSULES_PER_TOOL = 32    # recent encoded capsules kept for GOAL fallback
 
 
@@ -405,13 +409,18 @@ class Engine:
                     self._goal_ts = self._objective.ts
         records = []
         for d in tstate.get("operations") or []:
-            if d.get("vector") is None:
-                continue
+            # Vectorless records (identity descriptors encode to None)
+            # are valid ledger rows: dropping them here made a fresh
+            # instance persist an EMPTY list over the DB on its next
+            # user turn (2026-12-06 wipe). Keep them, vector included
+            # only when present.
+            vec = d.get("vector")
             records.append(_goal_traj.OperationRecord(
                 call_id=str(d.get("call_id") or ""),
                 tool=str(d.get("tool") or "unknown"),
                 operation=str(d.get("operation") or ""),
-                vector=list(d["vector"]), ts=float(d.get("ts") or 0.0),
+                vector=list(vec) if vec is not None else None,
+                ts=float(d.get("ts") or 0.0),
                 objective_version=int(d.get("objective_version") or 0),
                 historical_assessment=d.get("historical_assessment"),
                 status=str(d.get("status") or "ok"),
@@ -896,6 +905,37 @@ class Engine:
             logger.exception(
                 "its-in-your-head: pattern reinforce persist failed")
 
+    def _goal_responsiveness(self) -> float:
+        """GOAL-coupled portrait responsiveness factor (2026-12-06).
+
+        Derived from the trajectory signal: mean current alignment
+        (`value`) when measured — work far from the objective (regime
+        shift) -> up to 2.0 so the portrait tracks the new regime
+        fast; aligned steady work -> down to 0.5 (calm). Falls back to
+        the signal category when no assessment exists yet; neutral
+        1.0 when the trajectory is empty. The portrait's per-track
+        step caps still bound every update. Fault-isolated: any
+        failure returns the neutral factor.
+        """
+        try:
+            sig = self._trajectory.signal(self._objective)
+            v = sig.get("value")
+            if v is not None:
+                return max(0.5, min(2.0, 2.0 - 1.5 * float(v)))
+            return {"drifting": 1.5, "recovering": 1.4,
+                    "exploring": 1.25, "productive_detour": 1.25,
+                    "aligned": 0.85}.get(sig.get("category"), 1.0)
+        except Exception:
+            return 1.0
+
+    def _sync_portrait_goal_factor(self) -> None:
+        """Push the current GOAL responsiveness factor into the portrait
+        (fault-isolated; the last factor simply sticks on failure)."""
+        try:
+            self.portrait.set_goal_factor(self._goal_responsiveness())
+        except Exception:
+            pass
+
     def _update_patterns_and_persist(self, prompt_vector, reaction_vector,
                                      ts) -> None:
         """Score one turn against the pattern bank and persist derived rows.
@@ -1115,6 +1155,7 @@ class Engine:
             }
             if not targets:
                 return
+            self._sync_portrait_goal_factor()
             self.portrait.update_interpreted(targets)
             self._interpreted_evidence_count += 1
             self._interpreted_last_ts = ev.get("ts")
@@ -1282,6 +1323,7 @@ class Engine:
                     # double-encoding of the same prompt).
                     anchor_vectors = self._anchor_vectors_for(backend)
                     scores = resemblance_all(prompt_vector, anchor_vectors)
+                    self._sync_portrait_goal_factor()
                     self.portrait.update_observed(scores)
                     # Dynamic reassembly: measure this turn's OOD drift from
                     # the rolling reference, then fold its prompt vector into
@@ -1854,6 +1896,22 @@ class Engine:
             for d in dims:
                 if d in vals and vals[d] is not None:
                     series[d].append(float(vals[d]))
+        # Folding (2026-12-06): EWMA over each dim's series so the recent
+        # regime dominates the rendered trend instead of a flat FIFO of
+        # up to 512 equally-weighted snapshots. Raw rows (deque + DB)
+        # stay untouched; this is a read-time fold only.
+        _alpha = 1.0 - math.exp(-math.log(2.0) / DRIFT_FOLD_HALF_LIFE_TURNS)
+        for d in dims:
+            vals = series[d]
+            if len(vals) > 1:
+                out = [vals[0]]
+                for x in vals[1:]:
+                    out.append(_alpha * x + (1.0 - _alpha) * out[-1])
+                series[d] = out
+        # Visible fold: only the most recent regime is rendered; older
+        # snapshots are dropped from the VIEW (raw rows stay in DB).
+        for d in dims:
+            series[d] = series[d][-DRIFT_VIEW_MAX_POINTS:]
         return {"series": series, "available": bool(self._history)}
 
     # -- explicit wipe (POST /reset) ---------------------------------------- #

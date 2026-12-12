@@ -466,7 +466,10 @@ def reset_transient_state() -> int:
         n = len(_items)
         _items.clear()
     try:
-        from core import collector as _collector
+        try:
+            from .core import collector as _collector
+        except Exception:
+            from core import collector as _collector  # type: ignore[no-redef]
         _collector.STATE.clear_session(None)
     except Exception:
         pass

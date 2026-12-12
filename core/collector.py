@@ -136,6 +136,13 @@ def _apply_explicit_feedback(message) -> None:
                         latest_ts = cts
                         relevance = (lookup(cap.get("turn_id"))
                                      if callable(lookup) else None)
+        if relevance is None:
+            # No prompt-domain vector available (cold engine: no user turn
+            # cached yet). Storing the capsule operation vector would
+            # pollute the prompt-scored banks — measured 2026-12-05 as the
+            # contamination path behind the frozen/inert banks. Skip the
+            # association instead; no evidence beats wrong-domain evidence.
+            return
         backend = getattr(eng, "_backend_name", None)
         apply_feedback(eng.protos, caps, message,
                        relevance_vector=relevance,
@@ -208,6 +215,19 @@ def _on_pre_llm_call(**kwargs):
                 pulse_state,
                 turn_id=kwargs.get("turn_id"))
             if res is not None:
+                # Durable fire counter (the in-memory injection log is
+                # process-local; the dashboard child reads meta instead).
+                try:
+                    try:
+                        from ..pulse import persistence as _pp
+                    except Exception:
+                        from pulse import persistence as _pp  # type: ignore
+                    _meta = res.get("meta") or {}
+                    _pp.record_adaptation_fire(
+                        _meta.get("rule_id"), _meta.get("tool"))
+                except Exception:
+                    logger.exception(
+                        "its-in-your-head: adaptation fire counter failed")
                 return res
     except Exception:
         logger.exception("its-in-your-head: adaptation injection failed")

@@ -152,7 +152,12 @@ router = APIRouter()
 # Bounded series / scan caps: a sparkline or fallback scan carries
 # only the newest N rows per poll - an unbounded full-history scan
 # per poll wedges the host on a growing store.
-DRIFT_SERIES_CAP = 500    # /drift: newest points per dimension
+DRIFT_SERIES_CAP = 128    # /drift: visible points per dimension
+                          # (mirrors engine.DRIFT_VIEW_MAX_POINTS)
+DRIFT_SCAN_CAP = 512      # /drift fallback scan: raw rows folded before
+                          # the visible slice (mirrors engine DRIFT_MAX,
+                          # so the EWMA fold sees the same history)
+DRIFT_FOLD_HALF_LIFE_TURNS = 128  # mirrors engine.DRIFT_FOLD_HALF_LIFE_TURNS
 PORTRAIT_SCAN_CAP = 2000  # /portrait fallback: newest pattern rows
 
 
@@ -1717,17 +1722,27 @@ def _drift_shape() -> dict:
             if not present:
                 return shape
             order = "ts" if "ts" in cols else "rowid"
-            # Bounded sparkline: the newest DRIFT_SERIES_CAP points per
-            # dimension (DESC scan, reversed back to ascending order so
-            # the series contract is unchanged).
+            # Bounded sparkline: scan the newest DRIFT_SCAN_CAP raw rows,
+            # fold them with the SAME EWMA + visible slice as
+            # engine.drift_view (2026-12-06), then reverse back to
+            # ascending order so the series contract is unchanged. Folding
+            # only the visible 128 would seed the EWMA at the slice edge
+            # and diverge from the engine view.
             rows = conn.execute(
                 f"SELECT {', '.join(present)} FROM portrait_history "
-                f"ORDER BY {order} DESC LIMIT {DRIFT_SERIES_CAP}").fetchall()
+                f"ORDER BY {order} DESC LIMIT {DRIFT_SCAN_CAP}").fetchall()
             rows = list(reversed(rows))
             idx = {d: present.index(d) for d in present}
+            _alpha = 1.0 - math.exp(
+                -math.log(2.0) / DRIFT_FOLD_HALF_LIFE_TURNS)
             for d in present:
-                shape["series"][d] = [
-                    r[idx[d]] for r in rows if r[idx[d]] is not None]
+                vals = [r[idx[d]] for r in rows if r[idx[d]] is not None]
+                if len(vals) > 1:
+                    folded = [vals[0]]
+                    for x in vals[1:]:
+                        folded.append(_alpha * x + (1.0 - _alpha) * folded[-1])
+                    vals = folded
+                shape["series"][d] = vals[-DRIFT_SERIES_CAP:]
             # Available only with at least one row (empty table = no data,
             # mirroring engine.drift_view's bool(_history)).
             shape["available"] = bool(rows)
@@ -1788,20 +1803,37 @@ def _context_shape() -> dict:
         last = _inj.last_application()
     except Exception:
         last = None
+    stats = None
+    try:
+        try:
+            from ..pulse import persistence as _pp
+        except Exception:
+            from pulse import persistence as _pp  # type: ignore
+        stats = _pp.load_adaptation_stats()
+    except Exception:
+        stats = None
+    injected_present = (last is not None) or bool(stats and stats.get("total"))
     for row in rows:
         if row.get("item") == "plugin adaptation":
             row["present"] = enabled
             row["state"] = "present" if enabled else "absent"
             if enabled:
                 row["source"] = "adaptation engine"
+            if stats:
+                row["applications"] = int(stats.get("total") or 0)
+                row["last_application"] = stats.get("last")
     rows.append({
         "item": "injected instruction",
-        "visibility": "VISIBLE" if last is not None else "KNOWN",
+        "visibility": "VISIBLE" if injected_present else "KNOWN",
         "source": "pre_llm_call context injection; may persist in API sidecar",
-        "present": last is not None,
-        "state": "present" if last is not None else "absent",
+        "present": injected_present,
+        "state": "present" if injected_present else "absent",
+        "applications": int((stats or {}).get("total") or 0),
     })
-    return {"rows": rows}
+    return {"rows": rows,
+            "adaptation": {"enabled": enabled,
+                           **(stats or {"total": 0, "by_rule": {},
+                                         "last": None})}}
 
 
 # §7.1 centralized reset inventory: every persistent analytical store must be
@@ -1818,6 +1850,7 @@ _ANALYTICAL_TABLES = (
 )
 _ANALYTICAL_META_KEYS = (
     "reference_state", "upset_fstate", "upset_mood", "upset_mood_history",
+    "adaptation_stats",
 )
 
 
@@ -1989,6 +2022,23 @@ def pulse(after_event_id: int | None = Query(default=None),
     return result
 
 
+def _plugin_engine():
+    """The plugin's own engine module for THIS loading context.
+
+    The gateway multiplexes profiles in-process under a namespaced
+    package (``...its_in_your_head__home_<hash>.engine`` — the FED
+    instance); a bare ``import_module("engine")`` can resolve a separate
+    unfed top-level instance there (empty views forever). Relative-first
+    matches the fed instance; the top-level fallback covers tests.
+    """
+    try:
+        from .. import engine as _eng
+        return _eng
+    except Exception:
+        import importlib
+        return importlib.import_module("engine")
+
+
 def _portrait_live_view() -> dict | None:
     """The in-process engine portrait view (gateway agent half) when it
     holds observed values; None when the engine is unavailable
@@ -1996,7 +2046,7 @@ def _portrait_live_view() -> dict | None:
     fallback so persisted observations are never hidden by an empty
     in-memory engine."""
     try:
-        eng = importlib.import_module("engine")
+        eng = _plugin_engine()
     except Exception:
         return None
     try:
@@ -2040,8 +2090,7 @@ def drift():
     """Drift: per-dim sparkline arrays. In-memory engine history first,
     then the portrait_history table probe (S5), else empty shape."""
     try:
-        import importlib
-        eng = importlib.import_module("engine")
+        eng = _plugin_engine()
         view = eng.get_engine().drift_view()
         if view["available"]:
             return view
@@ -2174,8 +2223,7 @@ def reset():
     """Explicit wipe of the plugin-data analytical dataset (NOT config)."""
     out = _reset_dataset()
     try:
-        import importlib
-        importlib.import_module("engine").reset_engine()
+        _plugin_engine().reset_engine()
     except Exception:
         pass  # process view stays stale until restart; DB wipe is the fact
     return out

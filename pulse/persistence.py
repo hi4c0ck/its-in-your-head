@@ -297,6 +297,75 @@ def load_pulse_state() -> dict:
     return state
 
 
+_ADAPTATION_STATS_KEY = "adaptation_stats"
+
+
+def record_adaptation_fire(rule_id, tool, ts=None) -> None:
+    """Durable adaptation-injection counters (meta KV, fault-isolated).
+
+    Written by the collector at pre_llm_call fire time (the injection
+    log itself is in-memory and process-local — the dashboard child
+    cannot read it). Read-modify-write on one meta key; a concurrent
+    increment may be lost under contention (acceptable for counters).
+    """
+    try:
+        import json as _json
+        conn = _database.connect()
+        try:
+            _ensure_schema(conn)
+            _migration.schema_bootstrap(conn)
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?",
+                (_ADAPTATION_STATS_KEY,)).fetchone()
+            stats = {}
+            if row and row[0]:
+                try:
+                    stats = _json.loads(row[0]) or {}
+                except Exception:
+                    stats = {}
+            rid = str(rule_id or "unknown")
+            stats["total"] = int(stats.get("total") or 0) + 1
+            by_rule = stats.get("by_rule") or {}
+            by_rule[rid] = int(by_rule.get(rid) or 0) + 1
+            stats["by_rule"] = by_rule
+            stats["last"] = {"rule_id": rid,
+                             "tool": str(tool or "unknown"),
+                             "ts": float(ts if ts is not None else time.time())}
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_ADAPTATION_STATS_KEY, _json.dumps(stats)))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logger.exception("its-in-your-head: adaptation fire persist failed")
+
+
+def load_adaptation_stats() -> dict:
+    """Durable adaptation counters (empty shape on any fault)."""
+    empty = {"total": 0, "by_rule": {}, "last": None}
+    try:
+        import json as _json
+        conn = _database.connect()
+        try:
+            _ensure_schema(conn)
+            _migration.schema_bootstrap(conn)
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?",
+                (_ADAPTATION_STATS_KEY,)).fetchone()
+            if not row or not row[0]:
+                return empty
+            stats = _json.loads(row[0]) or {}
+            return {"total": int(stats.get("total") or 0),
+                    "by_rule": stats.get("by_rule") or {},
+                    "last": stats.get("last")}
+        finally:
+            conn.close()
+    except Exception:
+        logger.exception("its-in-your-head: adaptation stats load failed")
+        return empty
+
+
 def load_pulse_state_checked() -> tuple[dict, bool]:
     """Load persisted PULSE state for hydration (profile-scoped DB).
 
