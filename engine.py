@@ -1428,11 +1428,14 @@ class Engine:
             # update, so target/confidence use the real contrast scale.
             self._ensure_portrait_thresholds(backend)
             prompt_vector = None
-            try:
-                (prompt_vector,) = backend.encode([text])
-            except Exception:
-                logger.exception(
-                    "its-in-your-head: prompt encode failed")
+            for _attempt in range(2):
+                try:
+                    (prompt_vector,) = backend.encode([text])
+                except Exception:
+                    logger.exception(
+                        "its-in-your-head: prompt encode failed (attempt %d)", _attempt + 1)
+                if prompt_vector:
+                    break
             if prompt_vector:
                 self._cache_prompt_vector(ev.get("turn_id"), prompt_vector)
             if prompt_vector:

@@ -2892,7 +2892,10 @@ function useIyhBrickCanvas(active, templateId, invert, activityRef) {
       for (const k of Object.keys(actTgt)) actSmooth[k] = (actSmooth[k] || 0) + (actTgt[k] - (actSmooth[k] || 0)) * 0.08
       for (const k of Object.keys(actSmooth)) if (!(k in actTgt)) actSmooth[k] *= 0.92
       const drawCov = (covRef.current && covRef.current.cov) ? Object.assign({}, covRef.current, { activity: actSmooth }) : covRef.current
-      iiyhBrickCanvasDraw(ctx, canvas.width, canvas.height, frame, seed, drawCov, focusShift)
+      // frame from the SHARED rAF clock (ts): compact pane and expanded
+      // studio mount at different times — per-instance counters put the
+      // aurora/noise phases out of sync between the two surfaces.
+      iiyhBrickCanvasDraw(ctx, canvas.width, canvas.height, Math.floor(ts / (1000 / IYH_BRICK_FPS)), seed, drawCov, focusShift)
     }
     raf = requestAnimationFrame(loop)
     return () => { running = false; cancelAnimationFrame(raf); if (ro) ro.disconnect() }
