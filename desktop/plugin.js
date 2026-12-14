@@ -6076,7 +6076,12 @@ function IconButton({ title, label, onClick, disabled }) {
 // without the model can't silently run Tier-0.
 function EncoderSwitcher({ settings, rest, onApplied }) {
   const raw = settingValue(settings, 'perception.encoder')
-  const current = ENCODER_OPTIONS.some((o) => o.id === raw) ? raw : 'tier-0'
+  // Lane B (2026-12-14): display the EFFECTIVE encoder (DB-canon resolved
+  // server-side), not the persisted wish — a degraded Tier-1 that silently
+  // runs Tier-0 must not label itself MiniLM.
+  const eff = settings && settings.encoder_effective
+  const shown = ENCODER_OPTIONS.some((o) => o.id === eff) ? eff : raw
+  const current = ENCODER_OPTIONS.some((o) => o.id === shown) ? shown : 'tier-0'
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [st, setSt] = useState(null)
@@ -6105,6 +6110,9 @@ function EncoderSwitcher({ settings, rest, onApplied }) {
   let status = encoderHint(current)
   if (st) {
     status += ' · Tier 1 ' + (tier1 === 'verified' ? 'model ready' : tier1 === 'unavailable' ? 'status n/a' : tier1)
+    if (current === 'tier-1-onnx' && st.encoder_worker) {
+      status += ' · worker ' + st.encoder_worker
+    }
   }
   return jsxs('div', {
     style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 200 },
@@ -6289,7 +6297,9 @@ function Strip({ source, rest, portraitPreferences }) {
     retry: false,
   })
   const encRaw = settingValue(settingsQ.data, 'perception.encoder')
-  const encCurrent = ENCODER_OPTIONS.some((o) => o.id === encRaw) ? encRaw : 'tier-0'
+  const encEff = settingsQ.data && settingsQ.data.encoder_effective
+  const encShown = ENCODER_OPTIONS.some((o) => o.id === encEff) ? encEff : encRaw
+  const encCurrent = ENCODER_OPTIONS.some((o) => o.id === encShown) ? encShown : 'tier-0'
   const [encBusy, setEncBusy] = useState(false)
   const applyEncoder = (id) => {
     if (encBusy || id === encCurrent) return
@@ -6299,11 +6309,13 @@ function Strip({ source, rest, portraitPreferences }) {
       .finally(() => { setEncBusy(false); settingsQ.refetch() })
   }
   const tier1 = engineStatusQ.data ? engineStatusQ.data.onnx_model : null
+  const encWorker = engineStatusQ.data ? engineStatusQ.data.encoder_worker : null
   const encTitle = 'Embedding encoder — ' + encoderDisplayName(encCurrent) +
     ' (' + encoderHint(encCurrent) + ')' +
     (tier1 === null
       ? ''
       : ' · Tier 1 ' + (tier1 === 'verified' ? 'model ready' : tier1 === 'unavailable' ? 'status n/a' : tier1)) +
+    (encCurrent === 'tier-1-onnx' && encWorker ? ' · worker ' + encWorker : '') +
     ' · click to switch'
 
   const metrics = metricsQ.data

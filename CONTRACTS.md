@@ -13,7 +13,7 @@ Pinned now (pinned shapes, additive keys allowed; shape changes = adjudication):
 | GET    | /heatmap  | live — pulse heatmap data     |
 | GET    | /recent   | live — recent events          |
 
-Planned additions (S5/S7 land them; S6 may poll before they exist → 404-tolerant):
+Landed additions (S5/S7; additive keys allowed):
 
 | Method | Path            | Lane |
 | ------ | --------------- | ---- |
@@ -24,6 +24,28 @@ Planned additions (S5/S7 land them; S6 may poll before they exist → 404-tolera
 | GET    | /settings       | S5   |
 | POST   | /settings       | S5   |
 | POST   | /reset          | S5   |
+| GET    | /engine-status  | S5 (additive 2026-12-14: encoder_effective / encoder_worker) |
+
+### 2026-12-14 adjudications (encoder canon + effective status)
+
+- **Encoder canon:** the durable profile-DB `plugin_settings` document is
+  the single source of truth for `perception.encoder`; the ctx config value
+  is a fallback only, then the `tier-0` default. Default operating mode is
+  tier-0 (analytics); tier-1-onnx is opt-in via the pane switcher /
+  `/mirror engine enable`. The live provider re-reads the DB document
+  (TTL-cached), so a pane flip re-resolves with no restart and no state wipe.
+- **Additive status keys:** GET /settings and GET /engine-status gain
+  `encoder_effective` (name actually resolving under the canon) and
+  `encoder_worker` (`ok | degraded | down | unavailable | n/a`, read without
+  spawning the worker). Pinned shapes unchanged; consumers that ignore the
+  keys are unaffected.
+- **Friction sources (behavioral, no shape change):** user friction is
+  credited primarily from LLM-response rupture detection (the assistant's
+  reasoning acknowledging its course was wrong after an unpleasant user
+  turn — see pulse/rupture.py); the explicit-feedback phrase table remains
+  the fallback path. Objective friction derives from tool failure status,
+  including JSON-string result markers (non-zero `exit_code`,
+  `"success": false`, error status) — status byte only, never content.
 
 Rule: a lane may ADD routes; it may not rename, re-shape, or remove a pinned one.
 

@@ -90,11 +90,22 @@ features from those signals:
   pulse/drift views and deterministic adaptation rules all run on this tier.
 - **Tier-1 (opt-in):** local paraphrase-multilingual-MiniLM-L12-v2 ONNX
   inference in an isolated, PM-managed worker. Enabled only by explicit user
-  action (`/mirror engine enable`). The default install downloads only the
+  action (`/mirror engine enable` or the pane switcher). The default install downloads only the
   int8 artifact set (~135 MB incl. tokenizer/config); fp32 is a separately
   selectable variant. The downloader is size-capped at the pinned manifest,
   writes atomically, and leaves zero bytes behind on any failure. Any ONNX
-  failure degrades to Tier-0 automatically.
+  failure degrades to Tier-0 automatically — visibly: the pane switcher shows
+  the *effective* encoder and the worker state (ok / degraded / down), never
+  the wish alone, and a failing worker is retried with a bounded backoff
+  instead of on every prompt. The persisted settings document in the profile
+  DB is the single source of truth for the encoder choice (profile config is
+  a fallback only); Tier-0 is the default operating mode.
+
+Friction evidence comes from three sources: primarily the assistant's own
+response rupture — when its reasoning acknowledges the course was wrong
+after a heated message, the previous turn's tools are credited; the explicit
+feedback phrases you write ("thanks", "не работает") as a fallback; and
+objective tool failures (non-zero exits, failed calls) as their own channel.
 
 The desktop pane uses theme-variable-only styling with ResizeObserver plus a
 mandatory polling fallback, so it renders correctly across themes and sizes.

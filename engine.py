@@ -174,6 +174,12 @@ class Engine:
         # completed tool turn, in first-use order, deduplicated and capped.
         self._last_tool_turn_id: str | None = None
         self._last_turn_tools: list[str] = []
+        # Lane C rupture watch (2026-12-14): armed at an unpleasant user
+        # turn over the PREVIOUS turn's tools; the next reasoning segment
+        # that acknowledges the rupture credits them user friction.
+        # {session_id, prev_turn_id, prev_tools, prev_prompt_vector}|None
+        self._rupture_watch: dict | None = None
+        self._rupture_credited_turn: str | None = None
         self._anchor_backend = None
         # Rolling reference (dynamic reassembly): lazily created + seeded from
         # the bank on the first backend-available turn, then reassembled by
@@ -528,6 +534,16 @@ class Engine:
 
     # -- worker side (off the hot path) ----------------------------------- #
     def on_events(self, batch) -> None:
+        # Lane A (2026-12-14): hydrate BEFORE any persist in this batch.
+        # The worker feed is the bank writer; without hydration a fresh
+        # process overwrites persisted banks with its empty in-memory
+        # ones (persist_tool_banks is delete-all + insert). Flag-guarded
+        # one-time load; never raises.
+        try:
+            self.ensure_pulse_hydrated()
+        except Exception:
+            logger.exception(
+                "its-in-your-head: pre-feed pulse hydration failed")
         for ev in batch:
             if not isinstance(ev, dict):
                 continue
@@ -598,7 +614,17 @@ class Engine:
                         self._last_turn_tools.append(tool_name)
                 self._on_tool_end(ev)
             elif etype in ("user_turn", "turn"):
+                # Lane C: snapshot the PREVIOUS tool turn before this
+                # user turn's tools supersede it, and arm the rupture
+                # watch when this message is unpleasant.
+                _prev_tools = list(self._last_turn_tools)
+                _prev_turn = self._last_tool_turn_id
                 self._on_user_turn(ev)
+                try:
+                    self._arm_rupture_watch(ev, _prev_tools, _prev_turn)
+                except Exception:
+                    logger.exception(
+                        "its-in-your-head: rupture watch arm failed")
             elif etype == "reasoning_seg":
                 self._on_reasoning_seg(ev)
             elif etype == "session_end":
@@ -628,7 +654,8 @@ class Engine:
             _pulse_persist.persist_tool_banks(
                 self.protos, tool,
                 backend=space["id"],
-                model_version=space["model_version"])
+                model_version=space["model_version"],
+                hydrated=self._pulse_hydrated)
             self.protos.mark_clean(tool)
         return sorted(dirty)
 
@@ -1089,6 +1116,85 @@ class Engine:
             logger.exception(
                 "its-in-your-head: pattern_affinity_history persist failed")
 
+    # -- Lane C: LLM-response rupture friction (2026-12-14) ---------------- #
+    def _arm_rupture_watch(self, ev: dict, prev_tools, prev_turn_id) -> None:
+        """Snapshot the previous tool turn when the incoming user turn is
+        unpleasant (explicit-feedback friction OR a high upset-anchor
+        score). The next reasoning segment is then judged for rupture;
+        a rupture acknowledgment credits the snapshot tools. Fault-
+        isolated: any failure simply leaves the watch unarmed."""
+        self._rupture_watch = None
+        if not prev_tools:
+            return
+        text = ev.get("user_message") or ""
+        if not isinstance(text, str) or not text.strip():
+            return
+        try:
+            try:
+                from .pulse.feedback import detect_feedback
+            except ImportError:
+                from pulse.feedback import detect_feedback
+            unpleasant = detect_feedback(text) == "friction"
+            if not unpleasant:
+                space = self._pulse_vector_space()
+                score = self.upset.score_reasoning(
+                    text, self._get_backend(),
+                    str(space.get("id") or self._backend_name))
+                unpleasant = score >= 0.55
+        except Exception:
+            logger.exception(
+                "its-in-your-head: rupture watch arm failed")
+            return
+        if not unpleasant:
+            return
+        prev_vec = self._lookup_prompt_vector(prev_turn_id)
+        self._rupture_watch = {
+            "session_id": str(ev.get("session_id") or "local"),
+            "prev_turn_id": prev_turn_id,
+            "prev_tools": list(prev_tools),
+            "prev_prompt_vector": (list(prev_vec) if prev_vec else None),
+        }
+
+    def _rupture_feed(self, ev: dict) -> None:
+        """Judge this reasoning segment against an armed rupture watch.
+
+        On rupture: credit each previous-turn tool with USER friction
+        (prompt-domain vector, same guardrail as explicit feedback),
+        one-shot per response turn. Raw text never leaves the transient
+        event; dirty banks persist at the end of the on_events batch."""
+        watch = self._rupture_watch
+        if not watch:
+            return
+        if str(ev.get("session_id") or "local") != watch["session_id"]:
+            self._rupture_watch = None
+            return
+        turn_key = str(ev.get("turn_id") or "")
+        if turn_key and turn_key == self._rupture_credited_turn:
+            return
+        text = ev.get("reasoning_text")
+        if not isinstance(text, str) or not text.strip():
+            return
+        try:
+            from .pulse import rupture as _rupture
+        except ImportError:
+            from pulse import rupture as _rupture
+        verdict = _rupture.evaluate(
+            text, self._get_backend(),
+            prompt_vector=watch.get("prev_prompt_vector"))
+        if not verdict.get("rupture"):
+            return
+        vec = watch.get("prev_prompt_vector") or self._lookup_prompt_vector(
+            watch.get("prev_turn_id"))
+        if vec:
+            space = self._pulse_vector_space()
+            provenance = (space.get("id") or self._backend_name,
+                          space.get("model_version"))
+            for tool in watch["prev_tools"]:
+                self.protos.add(tool, list(vec), "friction",
+                                provenance=provenance)
+        self._rupture_credited_turn = turn_key or None
+        self._rupture_watch = None
+
     def _on_reasoning_seg(self, ev: dict) -> None:
         """Fold one reasoning segment into the interpreted portrait track.
 
@@ -1104,6 +1210,13 @@ class Engine:
         Any fault degrades to no-op: the worker and the observed track
         are never affected.
         """
+        # Lane C: LLM-response rupture is the PRIMARY friction source —
+        # judge this segment against an armed watch first (independent,
+        # fault-isolated; a rupture verdict never starves the feeds below).
+        try:
+            self._rupture_feed(ev)
+        except Exception:
+            logger.exception("its-in-your-head: rupture feed failed")
         # D1-D6: the independent UPSET feed — the LLM's own reasoning is
         # the signal (language-agnostic by construction). It runs
         # BEFORE and INDEPENDENT of the portrait fold: a portrait fault
@@ -1197,6 +1310,15 @@ class Engine:
             # persisted row all carry the same provenance.
             if isinstance(capsule, dict):
                 capsule["backend"] = self._backend_name
+            # Lane C/G2 (2026-12-14): attach the prompt-domain relevance
+            # vector BEFORE storing, so lane scoring compares
+            # prompt-vs-bank (same text domain) instead of the capsule
+            # OPERATION vector vs the prompt-domain bank (cross-domain
+            # cosines pinned GOOD near its floor). In-memory only —
+            # persist_capsule stores capsule["vector"] as before.
+            prompt_vec = self._lookup_prompt_vector(ev.get("turn_id"))
+            if isinstance(capsule, dict) and prompt_vec is not None:
+                capsule["relevance_vector"] = list(prompt_vec)
             self._store_capsule(tool, capsule)
             label = None
             if isinstance(capsule, dict):
@@ -1206,7 +1328,6 @@ class Engine:
                 # text), so this preserves the no-raw-prompt-storage
                 # contract while making prompt-to-prototype similarity
                 # meaningful. Legacy/no-cache turns keep capsule vectors.
-                prompt_vec = self._lookup_prompt_vector(ev.get("turn_id"))
                 label = self.protos.record_tool_end(
                     capsule,
                     relevance_vector=prompt_vec,
@@ -1223,7 +1344,8 @@ class Engine:
                     self.protos, tool,
                     backend=self._backend_name,
                     model_version=self._pulse_vector_space()
-                    ["model_version"])
+                    ["model_version"],
+                    hydrated=self._pulse_hydrated)
             if isinstance(capsule, dict):
                 self.note_pulse_write()
         except Exception:

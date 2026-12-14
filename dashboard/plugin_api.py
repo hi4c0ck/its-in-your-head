@@ -2122,8 +2122,24 @@ def settings():
         for part in parts[:-1]:
             cur = cur.setdefault(part, {})
         cur[parts[-1]] = value
+    # Lane B additive (2026-12-14): the EFFECTIVE encoder under DB-canon
+    # precedence + worker liveness, so the pane never shows the wish as fact.
+    effective = str(flat.get("perception.encoder", "tier-0"))
+    if effective not in ("tier-0", "tier-1-onnx"):
+        effective = "tier-0"
+    worker = "n/a" if effective != "tier-1-onnx" else "down"
+    if effective == "tier-1-onnx":
+        try:
+            try:
+                from ..perception import worker_client as _wc
+            except Exception:
+                from perception import worker_client as _wc  # type: ignore
+            worker = _encoder_worker_status(_wc)
+        except Exception:
+            worker = "unavailable"
     return {**nested, "settings": flat, "keys": sorted(flat),
-            "user": _user_settings_from_db()}
+            "user": _user_settings_from_db(),
+            "encoder_effective": effective, "encoder_worker": worker}
 
 
 @router.post("/settings")
@@ -2187,6 +2203,27 @@ def _bounded_onnx_detail(status: str, errors) -> str | None:
     return detail[:200]
 
 
+def _encoder_worker_status(wc) -> str:
+    """Lane B: Tier-1 worker liveness WITHOUT spawning (ok | degraded |
+    down | unavailable). Peeks at the shared client object only — creating
+    it is spawn-free (the subprocess starts on first embed)."""
+    try:
+        client = wc.get_shared_client()
+    except Exception:
+        return "unavailable"
+    try:
+        if not client._runtime_available():
+            return "unavailable"
+        if client._alive():
+            return "ok"
+        if getattr(client, "_degraded", False) or \
+                getattr(client, "_last_failure", None) is not None:
+            return "degraded"
+        return "down"
+    except Exception:
+        return "unavailable"
+
+
 @router.get("/engine-status")
 def engine_status():
     """Read-only Tier-1 readiness for the dashboard encoder switcher.
@@ -2195,10 +2232,22 @@ def engine_status():
     model artifacts are installed locally (a hash-gated ``check_model`` probe,
     no worker spawn). Never a 500: any import/probe fault degrades to
     ``onnx_model: 'unavailable'`` with a one-line detail, so a missing optional
-    path can't take the whole dashboard down."""
+    path can't take the whole dashboard down.
+
+    Lane B additive keys (2026-12-14): ``encoder_effective`` — the encoder
+    actually resolving under the DB-canon precedence (DB plugin_settings >
+    ctx config fallback > tier-0); ``encoder_worker`` — ok | degraded |
+    down | unavailable | n/a, read from the shared worker client WITHOUT
+    spawning it, so a degraded/falling-back Tier-1 is visible instead of
+    silently running Tier-0."""
     cur = _pane_settings()
+    effective = str(cur.get("perception.encoder", "tier-0"))
+    if effective not in ("tier-0", "tier-1-onnx"):
+        effective = "tier-0"
     out = {
-        "encoder": str(cur.get("perception.encoder", "tier-0")),
+        "encoder": effective,
+        "encoder_effective": effective,
+        "encoder_worker": "n/a" if effective != "tier-1-onnx" else "down",
         "onnx_model": "unknown",
         "onnx_detail": None,
     }
@@ -2210,6 +2259,8 @@ def engine_status():
         status, errors = _wc.check_model()
         out["onnx_model"] = status
         out["onnx_detail"] = _bounded_onnx_detail(status, errors)
+        if effective == "tier-1-onnx":
+            out["encoder_worker"] = _encoder_worker_status(_wc)
     except Exception as exc:
         out["onnx_model"] = "unavailable"
         # P2.4: a normalized category (the exception type), not str(exc)

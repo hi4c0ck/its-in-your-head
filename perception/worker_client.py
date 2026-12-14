@@ -50,6 +50,12 @@ MANIFEST_PATH = ROOT / "onnx" / "manifest.json"
 PM_ENV_NAME = "its-in-your-head-onnx"
 PLUGIN_ID = "its-in-your-head"
 DEFAULT_TIMEOUT_S = 60.0
+# G6 (2026-12-14): a failed spawn must not be retried from scratch on
+# EVERY encode (PM lookup + model sha256 + reap/sweep + a ping that
+# blocked the caller up to the full 60 s). Degrade with a bounded
+# backoff instead; the Tier-0 fallback owns the window, then one retry.
+SPAWN_PING_TIMEOUT_S = 20.0
+FAILURE_BACKOFF_S = 300.0
 _MODEL_ID_FOR_DIR = "onnx-community/paraphrase-multilingual-MiniLM-L12-v2-ONNX"
 
 # ---------------------------------------------------------------------------
@@ -727,12 +733,31 @@ def load_manifest(manifest_path: str | Path | None = None) -> dict:
     return json.loads(Path(manifest_path or MANIFEST_PATH).read_text(encoding="utf-8"))
 
 
+_sha256_cache: dict = {}
+
+
 def sha256_file(path: Path) -> str:
+    # G6: check_model runs on spawn (and /engine-status polls); hashing
+    # the 112 MB model every time cost ~1 s per call. Cache keyed by
+    # (path, size, mtime_ns) — an atomic repin rename changes mtime and
+    # invalidates naturally.
+    try:
+        st = path.stat()
+        key = (str(path), st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    if key is not None and key in _sha256_cache:
+        return _sha256_cache[key]
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
-    return h.hexdigest()
+    digest = h.hexdigest()
+    if key is not None:
+        if len(_sha256_cache) > 16:
+            _sha256_cache.clear()
+        _sha256_cache[key] = digest
+    return digest
 
 
 def check_model(model_dir: str | Path | None = None,
@@ -815,6 +840,7 @@ class OnnxWorkerClient:
         self._next_id = 0
         self._restart_count = 0
         self._degraded = False
+        self._degraded_at = 0.0
         self._last_failure: Tier1Failure | None = None
         self._ping: dict | None = None
 
@@ -897,8 +923,12 @@ class OnnxWorkerClient:
             self._watchdog = _spawn_watchdog(self._proc, owner_pid=os.getpid())
         except Exception as exc:
             raise Tier1Failure("spawn-failed", f"{type(exc).__name__}: {exc}") from exc
-        # ping handshake on start
-        resp = self._call_raw({"op": "ping"}, timeout=self.timeout_s)
+        # ping handshake on start (G6: capped — model load on this
+        # machine measures ~2-6 s; the full request timeout here let a
+        # wedged spawn block the caller thread for 60 s)
+        resp = self._call_raw({"op": "ping"},
+                              timeout=min(self.timeout_s,
+                                          SPAWN_PING_TIMEOUT_S))
         if "error" in resp:
             self._kill()
             raise Tier1Failure("protocol-error", resp["error"])
@@ -993,10 +1023,18 @@ class OnnxWorkerClient:
             attempts += 1
             try:
                 if not self._alive():
-                    # If we have already used our one restart, stay degraded.
+                    # If we have already used our one restart, stay degraded
+                    # (G6: bounded backoff — after FAILURE_BACKOFF_S one
+                    # fresh spawn attempt is allowed again instead of
+                    # retrying a failing spawn on every encode).
                     if self._degraded:
-                        f = self._last_failure or Tier1Failure("worker-dead", "worker degraded")
-                        return EmbedResult(ok=False, failure=f)
+                        if time.monotonic() - self._degraded_at < \
+                                FAILURE_BACKOFF_S:
+                            f = self._last_failure or Tier1Failure("worker-dead", "worker degraded")
+                            return EmbedResult(ok=False, failure=f)
+                        self._degraded = False
+                        self._degraded_at = 0.0
+                        self._restart_count = 0
                     self._spawn()
                 resp = self._call_raw(payload, timeout=timeout)
                 if "error" in resp:
@@ -1004,10 +1042,20 @@ class OnnxWorkerClient:
                     self._last_failure = f
                     return EmbedResult(ok=False, failure=f)
                 self._last_failure = None
+                self._degraded = False
+                self._degraded_at = 0.0
                 return resp
             except Tier1Failure as f:
                 self._last_failure = f
                 if isinstance(f, Tier1Failure):
+                    # G6: spawn/handshake failures degrade with backoff
+                    # (previously retried from scratch on EVERY encode).
+                    if not self._degraded:
+                        logger.warning(
+                            "its-in-your-head: ONNX worker degraded "
+                            "(backoff %ss): %s", FAILURE_BACKOFF_S, f)
+                    self._degraded = True
+                    self._degraded_at = time.monotonic()
                     return EmbedResult(ok=False, failure=f)
                 raise
             except (_Death, _Timeout) as exc:
@@ -1019,6 +1067,7 @@ class OnnxWorkerClient:
                 f = Tier1Failure(kind, f"{type(exc).__name__}: {exc}")
                 self._last_failure = f
                 self._degraded = True
+                self._degraded_at = time.monotonic()
                 logger.warning("its-in-your-head: ONNX worker degraded after one restart: %s", f)
                 return EmbedResult(ok=False, failure=f)
             except Exception as exc:  # pragma: no cover - defensive

@@ -28,18 +28,54 @@ def _import_engine():
 def _live_encoder_provider(ctx):
     """Return a live-settings callable the Engine re-reads on each encode.
 
-    Reads ONLY the persisted ``perception.encoder`` value from the ctx config
-    API (``get_config``). Never raises: a missing config API or a read fault
-    returns ``{}``, so the Engine degrades to its startup backend name instead
-    of crashing the hot encode path. The write side is the dashboard
-    ``POST /settings`` -> ``ctx.set_config`` (the shared profile config store),
-    so a flip persists and the agent half sees it on its next read."""
-    def provider():
+    Encoder canon (2026-12-14, Lane B): the durable profile-DB
+    ``plugin_settings`` document is the SOURCE OF TRUTH (the pane writes
+    it via POST /settings); the ctx config value is a fallback only, and
+    ``{}`` (engine startup name) is the last resort. Reads are TTL-cached
+    (the provider is consulted on every encode; a DB open per encode is
+    a WAL lock hazard). Never raises: any fault degrades to the fallback
+    chain instead of crashing the encode path.
+    """
+    cache: list = [0.0, None]  # [expires_at_monotonic, resolved dict]
+
+    def _resolve():
+        # 1) DB canon.
+        try:
+            try:
+                from .storage import database as _db
+                from .storage import userstore as _us
+            except ImportError:
+                from storage import database as _db
+                from storage import userstore as _us
+            conn = _db.connect()
+            try:
+                doc = _us.load(conn)
+            finally:
+                conn.close()
+            value = doc.get("perception.encoder")
+            if value in ("tier-0", "tier-1-onnx"):
+                return {"perception.encoder": value}
+        except Exception:
+            pass
+        # 2) ctx config fallback (legacy mirror).
         try:
             get = getattr(ctx, "get_config", None)
-            if not callable(get):
-                return {}
-            return {"perception.encoder": get("perception.encoder", "tier-0")}
+            if callable(get):
+                value = get("perception.encoder", None)
+                if value in ("tier-0", "tier-1-onnx"):
+                    return {"perception.encoder": value}
+        except Exception:
+            pass
+        return {}
+
+    def provider():
+        try:
+            import time as _time
+            now = _time.monotonic()
+            if cache[1] is None or now >= cache[0]:
+                cache[1] = _resolve()
+                cache[0] = now + 5.0
+            return dict(cache[1])
         except Exception:
             return {}
     return provider

@@ -10,7 +10,15 @@ Surface Redesign (restart hydration, per-cell readiness, four independent
 lanes + additive v2 envelope, measured bottom-bar/sidebar compositions,
 bubble-arrival transition). See git log per slot
 — the "owner slot" framing is retained only as a change-ownership map, not a
-TODO list. Official references:
+TODO list. 2026-12-14 lane (post-v0.1.32, in tree): bank-wipe fix
+(hydrate-before-persist in the worker feed), encoder canon (DB
+plugin_settings is the source of truth; tier-0 default operating mode;
+effective/worker status surfaced on /settings + /engine-status), friction
+primary source moved to LLM-response rupture (pulse/rupture.py) with the
+phrase dictionary as fallback, objective-failure status derived from
+JSON-string markers, prompt-domain relevance scoring for GOOD/FRICTION
+lanes, and ONNX spawn-failure backoff. See CONTRACTS.md 2026-12-14
+adjudications. Official references:
 - https://hermes-agent.nousresearch.com/docs/developer-guide/plugins
 - https://hermes-agent.nousresearch.com/docs/developer-guide/desktop-plugin-sdk
 - https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks
@@ -38,7 +46,9 @@ its-in-your-head/               # unified package = one installable folder = OSS
 |   +-- plugin.js               # desktop half: 96px strip pane, semantic PULSE/PORTRAIT/DRIFT views
 |                                 # (PULSE: four independent lanes in measured bottom-bar/sidebar
 |                                 # compositions; v2 bubble transition; theme vars; petstate; polling + onEvent)
-+-- pulse/ + storage/           # prototype store + deterministic feedback detector (pulse/feedback.py)
++-- pulse/ + storage/           # prototype store + deterministic feedback detector (pulse/feedback.py;
+|                                 # fallback) + LLM-response rupture detector (pulse/rupture.py, primary
+|                                 # friction source, 2026-12-14)
 |                                 # + WAL SQLite layer (schema v3: idempotent migrate(), portrait_history)
 +-- tests/                      # full suite (contract + behavior + desktop node checks), CI-gated
 +-- tools/                      # maintainer tooling: fetch_onnx_model (verify-only / --repin atomic
@@ -58,6 +68,13 @@ its-in-your-head/               # unified package = one installable folder = OSS
    (IMPLEMENTED: isolated PM-managed worker, pinned VARIANT manifest —
    int8-only default install ~129 MB, fp32 optional variant, size-capped
    atomic downloads, automatic Tier-0 fallback on any failure).
+   Encoder canon (2026-12-14): the durable profile-DB `plugin_settings`
+   document is the single source of truth for `perception.encoder` (ctx
+   config is fallback only); the default operating mode is tier-0
+   (analytics) — tier-1 is opt-in via the pane switcher. The effective
+   encoder + worker liveness are surfaced on /settings and /engine-status
+   (`encoder_effective` / `encoder_worker`) so a degraded Tier-1 can never
+   silently masquerade as MiniLM.
 3. UI: small pane (NOT a statusbar indicator), fixed ~96px strip, tabbable with
    other user panes.
 4. Hot-path rule: hooks capture/enqueue only; embedding + aggregation in a
@@ -73,6 +90,21 @@ its-in-your-head/               # unified package = one installable folder = OSS
    (self-steering), which is bounded — evidence-gated confidence, interpretation
    is evidence not proof, and adaptation (the only downstream consumer) is
    off by default.
+   Friction sources (2026-12-14): USER friction is credited primarily from
+   LLM-response rupture (`pulse/rupture.py`) — when an unpleasant user turn
+   (dictionary friction or a high upset-anchor score) arms a watch over the
+   previous turn's tools, a rupture acknowledgment in the next reasoning
+   segment (correction markers and/or embedding anchors, divergence as a
+   supporting signal) credits those tools with the previous prompt vector.
+   The explicit-feedback phrase table (`pulse/feedback.py`, collector path)
+   remains the fallback. OBJECTIVE friction derives from tool failure
+   status; collector now derives the status byte for str results from
+   bounded JSON markers (`exit_code != 0`, `"success": false`, error
+   status) — Hermes tools return JSON strings, so a bare `ok` previously
+   hid most failures. GOOD/FRICTION lane scoring prefers each capsule's
+   prompt-domain `relevance_vector` (attached at tool_end) over its
+   operation vector — banks are prompt-domain, so cross-domain scoring
+   pinned lane values near the floor.
 
 ## Functional slots (IMPLEMENTED as of v0.1.0 — ownership map, change notes below)
 
@@ -184,14 +216,23 @@ its-in-your-head/               # unified package = one installable folder = OSS
   registers (catalog admission + doctor drift check).
 - Never open the plugin DB at `register()` time (doctor's temp-home cleanup;
   WinError 145 on Windows).
+- Never persist prototype banks before hydration: the engine worker feed
+  hydrates (`ensure_pulse_hydrated`) before processing any batch that can
+  persist, and `persist_tool_banks(hydrated=False)` with an empty in-memory
+  bank is a no-op defence. A fresh process must never delete-all + insert
+  its empty banks over accumulated evidence (2026-12-14 bank-wipe fix).
 
 ## Verify loop (manager-owned gates — run before hand-back)
 
 1. `hermes -p plugin-studio plugins doctor its-in-your-head --ci` -> exit 0
-2. `<hermes venv python> -m pytest -q` -> green (267 as of v0.1.2 tree;
-   desktop node suite: `node tests/test_desktop_petstate.mjs`,
-   `tests/test_desktop_pulse.mjs`, `tests/test_desktop_themecompat.mjs`,
-   `node --check desktop/plugin.js`)
+2. `<hermes venv python> -m pytest -q` -> green (794 passed at v0.1.32;
+   current count in the verify run output — do not pin a stale number here)
+   (desktop ESM gate: `node --input-type=module --check < desktop/plugin.js`
+   — plain `node --check file.js` CJS-detects the ESM pane and can
+   false-green broken syntax; desktop node suites:
+   `node tests/test_desktop_petstate.mjs`, `tests/test_desktop_pulse.mjs`,
+   `tests/test_pulse_tick_reducer.mjs`,
+   `tests/test_desktop_themecompat.mjs`)
 3. Desktop: save -> hot reload (linked junction) or Rescan -> pane visible, no
    error toast
 4. Config guard (reasoning-delta feature, locked ON):
@@ -207,10 +248,24 @@ its-in-your-head/               # unified package = one installable folder = OSS
 
 ## Maintenance notes carried from reviews
 
-- P3 (open decision): `register()` costs ~500 ms, of which 477 ms is the
+- P3 (open decision, re-checked 2026-12-14 — still open, not re-measured):
+  `register()` costs ~500 ms, of which 477 ms is the
   `import fastapi` pulled in via the commands/dashboard chain inside
   register(); module import itself is ~143 ms. Deferred fix = lazy command
   imports (~480 ms off the load path, zero-I/O rule intact).
+- ONNX worker economics (measured 2026-12-14): resident worker ~430 MB WS
+  (+ launcher shim + watchdog); spawn + model load ~6 s (ping capped at
+  20 s, G6); warm embed ~5-8 ms per short text — compute is trivial, the
+  resident memory and spawn latency are the cost. Spawn/handshake failures
+  now degrade with a 300 s backoff instead of retrying on every encode
+  (previously: PM lookup + full model sha256 + reap/sweep + up-to-60 s ping
+  block per encode); `check_model` sha256 results are cached by
+  (path, size, mtime). Model dir on disk is ~577 MB per profile when both
+  variants are present (fp32 ~448 MB + int8 ~112 MB + tokenizer) — the
+  default variant is int8 only; fp32 stays on disk by owner decision.
+  Under the multiplexed gateway each profile that enables tier-1 spawns
+  its OWN worker — enabling tier-1 in many profiles multiplies the
+  resident cost; the default operating mode is tier-0 (see canon above).
 - ONNX repin contract: no-flag `tools/fetch_onnx_model.py` is VERIFY-ONLY
   against the pinned manifest (zero network); `--repin` stages
   `manifest.staged.json` + a staged model dir, and promotes ATOMICALLY

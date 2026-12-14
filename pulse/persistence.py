@@ -73,7 +73,8 @@ def _ensure_schema(conn) -> None:
 
 
 def persist_tool_banks(store, tool: str, backend: str | None = None,
-                       model_version: str | None = None) -> None:
+                       model_version: str | None = None,
+                       hydrated: bool = True) -> None:
     """Re-sync one tool's persisted banks to the in-memory store state
     (delete + insert the current capped banks; converged because the
     engine worker is the single writer per profile DB).
@@ -82,10 +83,15 @@ def persist_tool_banks(store, tool: str, backend: str | None = None,
     encoder that produced the bank's vectors (v8); omitted -> NULL
     (unknown provenance). The engine passes its active encoder.
 
-    Best effort: logs and never raises.
+    Lane A defence in depth (2026-12-14): with ``hydrated=False`` and an
+    all-empty in-memory bank this is a NO-OP — an un-hydrated writer must
+    never delete persisted evidence it has not loaded. Best effort:
+    logs and never raises.
     """
     try:
         banks = store.bank(str(tool))
+        if not hydrated and not any(banks.get(label) for label in _BANKS):
+            return
         vectors = []
         for label in _BANKS:
             for vec in banks.get(label, ()) or []:

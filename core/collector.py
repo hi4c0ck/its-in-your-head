@@ -10,6 +10,7 @@ keys a signature names); returning None leaves behavior untouched.
 A crash is never propagated from a hook body.
 """
 import logging
+import re
 import time
 
 try:  # hermes namespaced import (gateway) vs top-level import (tests)
@@ -26,6 +27,40 @@ except ImportError:
     from pulse.feedback import apply_feedback, detect_feedback
 
 logger = logging.getLogger(__name__)
+
+# G1 (2026-12-14): Hermes tools return JSON *strings*
+# ({"output": ..., "exit_code": 1}, {"success": false, ...}); a bare
+# status="ok" for every str result made failed calls indistinguishable
+# from success, starving objective friction. Derive the status BYTE
+# from bounded markers only — result content is scanned transiently,
+# never persisted (C6).
+_ERROR_MARKER_RES = [
+    re.compile(r'"exit_code"\s*:\s*(-?\d+)'),
+    re.compile(r'"success"\s*:\s*false\b'),
+    re.compile(r'"status"\s*:\s*"error"'),
+    re.compile(r'"error"\s*:\s*"(?!\s*")'),
+]
+
+
+def _result_error_marker(result) -> bool:
+    """True when a str tool result carries a failure marker (bounded
+    head+tail scan; a marker deep inside huge output is still caught
+    by the tail window where Hermes places exit_code)."""
+    if not isinstance(result, str) or not result:
+        return False
+    head = result[:4096]
+    tail = result[-4096:] if len(result) > 4096 else ""
+    for rx in _ERROR_MARKER_RES:
+        for chunk in (head, tail):
+            if not chunk:
+                continue
+            for m in rx.finditer(chunk):
+                if rx is _ERROR_MARKER_RES[0]:
+                    if m.group(1) != "0":
+                        return True
+                else:
+                    return True
+    return False
 
 
 def _adaptation_settings() -> dict:
@@ -319,7 +354,8 @@ def _on_post_tool_call(tool_name=None, args=None, result=None, task_id=None,
             result_type = "dict"
             status = "error" if result.get("error") else "ok"
         elif isinstance(result, str):
-            result_type, status = "str", "ok"
+            result_type = "str"
+            status = "error" if _result_error_marker(result) else "ok"
         elif result is None:
             result_type, status = "none", "ok"
         else:

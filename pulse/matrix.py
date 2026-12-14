@@ -146,7 +146,13 @@ def _lane_weights(capsules, bank, threshold: float,
         return 0.0
     weighted = 0.0
     for capsule in capsules:
-        vector = capsule.get("vector") if isinstance(capsule, dict) else None
+        # Lane C/G2 (2026-12-14): score the prompt-domain relevance
+        # vector when the engine attached one (banks are prompt-domain;
+        # the capsule operation vector is a different text domain and
+        # pinned lane values near the floor). Fallback: operation vector.
+        vector = None
+        if isinstance(capsule, dict):
+            vector = capsule.get("relevance_vector") or capsule.get("vector")
         if not vector:
             continue
         gate = _channel_gate(strongest_similarity(vector, bank), threshold)
