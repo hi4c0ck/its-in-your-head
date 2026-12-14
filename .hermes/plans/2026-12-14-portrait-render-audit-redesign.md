@@ -170,3 +170,35 @@ rules scoring ignores unknown capsule keys). After restart, watch
 `meta.adaptation_stats` — the first fires, if any, will come from
 banks finally accumulating (Lane A) under tier-0 thresholds whose
 adoption gates (0.6/0.4) remain uncalibrated (known G2 follow-up).
+
+## Update 2026-12-14 (evening): new BG + volume shipped
+
+Owner report: the left moving panel degraded into stretched noise after
+~1.5 min. Root cause: the two-panel ground slid value-noise fields along
++X only with amplitude = half the grid, `secs = frame/60` at 12 fps
+stretched periods 5x, and fractional sampling smeared features.
+
+Shipped instead (live canvas path only; engine untouched):
+- **Unified ordered-dither BG, no positional slide.** Pattern is a pure
+  function of cell coords (static forever): FAR = coarse 4x4-cell hash
+  blocks, NEAR = fine Bayer-4; only thresholds breathe (antiphase sine,
+  real seconds — `secs = frame/(IYH_BRICK_FPS||12)` fixes the old
+  `frame/60` bug — 18 s / 7 s). Parallax depth now reads from antiphase
+  shimmer + volume, not motion. Verified numerically (node bench, fake
+  ctx): corner ground Jaccard 0.91 between t=0 and t=300 s; no NaN at
+  frame 120000 (~2.8 h).
+- **Volume via distance field.** Rasterize now also returns a depth grid:
+  exterior flood from the border over non-line cells; interior BFS
+  distance-to-nearest-line, normalized (center = 255). Draw: interior
+  bricks light by deterministic speckle (`hash < grade*0.9`) with alpha
+  `step7(0.15 + 0.6*grade^1.3)` — center dense+bright, rim sparse+dim,
+  no fill. Bench: center mean alpha 0.40 vs rim 0.33 (rim far sparser).
+  Baked fallback carries depth=null (void interior) until the template
+  raster resolves, same as coverage today.
+- Tunables: `IYH_J.groundAmp`, speckle seed +55, grade curve inline in
+  the VOLUME branch; BG breathing periods inline (`brFar`/`brNear`).
+
+Still open from Phase 1: dead SVG path removal (`buildIyhPortraitMarkup`
+family + now-unused `iihyJNoise`/`iihyJWave` helpers in the pane) and the
+single frame director (compact+studio still run separate rAF loops).
+Deliberately not bundled into this batch (visual acceptance first).

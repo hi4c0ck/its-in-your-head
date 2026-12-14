@@ -2301,7 +2301,43 @@ function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
             }
             out[r * cn + c] = Math.min(255, Math.round(m * 255 * gain))
           }
-          resolve(out)
+          // VOLUME (2026-12-14): distance field over the interior enclosed by
+          // the template's closed contours. Exterior = flood from the border
+          // over non-line cells; interior = the rest. Multi-source BFS
+          // distance-to-nearest-line inside the interior, normalized so the
+          // deepest (central) cells = 255. Leak in a contour -> that region
+          // reads as exterior (graceful: void, like the baked fallback).
+          const thrCov = IYH_FACE_COV.thr
+          const isLineCell = (idx) => out[idx] >= thrCov
+          const exterior = new Uint8Array(cn * rn)
+          const fq = []
+          const enqExt = (idx) => { if (!exterior[idx] && !isLineCell(idx)) { exterior[idx] = 1; fq.push(idx) } }
+          for (let c = 0; c < cn; c++) { enqExt(c); enqExt((rn - 1) * cn + c) }
+          for (let r = 0; r < rn; r++) { enqExt(r * cn); enqExt(r * cn + cn - 1) }
+          for (let qi = 0; qi < fq.length; qi++) {
+            const idx = fq[qi], cc = idx % cn, rr2 = (idx / cn) | 0
+            if (cc > 0) enqExt(idx - 1)
+            if (cc < cn - 1) enqExt(idx + 1)
+            if (rr2 > 0) enqExt(idx - cn)
+            if (rr2 < rn - 1) enqExt(idx + cn)
+          }
+          const distF = new Int16Array(cn * rn).fill(-1)
+          const dq = []
+          for (let idx = 0; idx < cn * rn; idx++) if (isLineCell(idx)) { distF[idx] = 0; dq.push(idx) }
+          let maxD = 1
+          for (let qi = 0; qi < dq.length; qi++) {
+            const idx = dq[qi], d = distF[idx] + 1, cc = idx % cn, rr2 = (idx / cn) | 0
+            const visit = (j) => { if (distF[j] < 0 && !exterior[j] && !isLineCell(j)) { distF[j] = d; if (d > maxD) maxD = d; dq.push(j) } }
+            if (cc > 0) visit(idx - 1)
+            if (cc < cn - 1) visit(idx + 1)
+            if (rr2 > 0) visit(idx - cn)
+            if (rr2 < rn - 1) visit(idx + cn)
+          }
+          const depth = new Uint8Array(cn * rn)
+          for (let idx = 0; idx < cn * rn; idx++) {
+            if (distF[idx] > 0) depth[idx] = Math.min(255, Math.round(255 * Math.pow(distF[idx] / maxD, 0.7)))
+          }
+          resolve({ cov: out, depth: depth })
         } catch (e2) { resolve(null) }
       }
       img.onerror = function () { resolve(null) }
@@ -2362,9 +2398,12 @@ function iiyhJFaceDrift(pc, prr, secs) {
 // at its own tempo (rows run 1x/2x/3x the beat). A bounded 16-step ping-pong
 // keeps every line on-screen. No sine, no sub-cell offset, no voids — the
 // ground dither is never moved. This is the visible line-by-line drift.
+const IYH_J_BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5] // ordered-dither thresholds 0..15 (NEAR ground layer)
 function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   ctx.clearRect(0, 0, W, H)                                  // transparent bg
   cov = cov || IYH_FACE_COV_BYTES
+  const covArr = (cov && cov.cov) ? cov.cov : cov
+  const depthArr = (cov && cov.depth) ? cov.depth : null
   const cn = IYH_FACE_COV.cn, rn = IYH_FACE_COV.rn
   // LOD: L0 (pool 3) at full view; coarsen ONLY when a brick would fall below
   // ~2 px (the 48px compact instrument at DPR2). Capped at L3 (pool 6).
@@ -2384,13 +2423,19 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   const bwS = bw * scale, bhS = bh * scale
   const gapX = bwS * p, gapY = bhS * p                         // grout gap (px), proportional to brick
   const drift = 0                                             // v17: face position FIXED (no whole-picture sway); the DRIFT = the dither mask's thin lines sweeping the face
-  // v35: the DITHER MASK drift offsets — BOUNDED SINE OSCILLATION (not a linear sweep). The
-  // previous `frame/12 * drift` grew unbounded, so the noise field kept sliding left and a new
-  // wave "swept in" every ~10-20s (the "other harmonic"). Now the drift BREATHEs (goes back and
-  // forth) with a slow period, so the ocean-wave swell is stable + nothing ever sweeps across.
-  const secs = frame / 60
-  const dOffX = -Math.sin((secs / 10) * 6.2832) * ((pn - 1) / 2) * (IYH_J.ditherDriftX || 1)
-  const dOffY =  Math.sin((secs / 14) * 6.2832) * ((pm - 1) / 2) * (IYH_J.ditherDriftY || 1)
+  // NEW BG (2026-12-14): unified ordered-dither field — NO positional slide.
+  // The old two-panel design slid value-noise fields along +X only
+  // (amplitude = half the grid; `secs = frame/60` at 12fps stretched the
+  // period 5x; continuous fractional sampling smeared the features into
+  // the left-side "stretch noise" after ~1.5 min). Now the pattern is a
+  // pure function of the CELL coords (static forever — nothing can smear)
+  // and only the layer THRESHOLDS breathe: bounded sine in REAL seconds,
+  // antiphase between the coarse FAR blocks (18 s) and the fine Bayer NEAR
+  // (7 s). The parallax depth reads from the antiphase shimmer + the
+  // volume layer below, never from motion.
+  const secs = frame / (IYH_BRICK_FPS || 12)
+  const brFar = 0.5 + 0.5 * Math.sin((secs / 18) * 6.2832)
+  const brNear = 0.5 + 0.5 * Math.sin((secs / 7) * 6.2832 + 2.1)
   // v0.1.26: the GLITCH burst is now FRICTION-DRIVEN — the periodic timer
   // (glitchEvery) is retired. The magenta rip fires ONLY inside the friction
   // window: one `gLen`-frame window after a PULSE friction-lane bubble landed
@@ -2444,12 +2489,13 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   const foldOff = IYH_J.foldOffset || 1
   const lineFoldThr = (IYH_J.lineFoldThr || 0.5) * 255
   for (let prr = 0; prr < pm; prr++) for (let pc = 0; pc < pn; pc++) {
-    let cvv = 0, found = false
+    let cvv = 0, dv = 0, found = false
     for (let yy = 0; yy < pool; yy++) for (let xx = 0; xx < pool; xx++) {
       const c0 = pc * pool + xx, r0 = prr * pool + yy
       if (c0 >= cn || r0 >= rn) continue
-      const idx = r0 * cn + c0, v = cov[idx]
+      const idx = r0 * cn + c0, v = covArr[idx]
       if (v > cvv) cvv = v
+      if (depthArr && depthArr[idx] > dv) dv = depthArr[idx]
       found = true
     }
     if (!found) continue
@@ -2464,41 +2510,44 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       for (let yy2 = 0; yy2 < pool; yy2++) for (let xx2 = 0; xx2 < pool; xx2++) {
         const c0 = cc * pool + xx2, r0 = prr * pool + yy2
         if (c0 >= cn || r0 >= rn) continue
-        const v2 = cov[r0 * cn + c0]; if (v2 > cvvL) cvvL = v2
+        const v2 = covArr[r0 * cn + c0]; if (v2 > cvvL) cvvL = v2
       }
     }
     // proximity to the lines (0 = deep void, 1 = on/near a line or the shifted-left fold band)
     const lineProx = Math.min(1, Math.max(cvv, cvvL) / lineFoldThr)
-    // the per-column WAVE multiplier (the owner's formula applied to MULTIPLY the col into the fold,
-    // NOT as a noise offset). 0..1, mirrored L->R.
-    const waveCol = iihyJWave((pn - 1 - pc) / Math.max(1, pn - 1))
-    // v40: RESTORE THE WAVY SEMANTIC (the owner's fundamental formula = blank start -> big ampl ->
-    // solid descent -> extra ampl -> clear end) as the BASE shape. The parallax is now a PURE TIME
-    // modulation (NO spatial term -> zero moiré/"stripy") that breathes the base shape at two rates:
-    // the FAR layer (0..0.34 band, slow 18s) + the NEAR layer (0..0.66 band, fast 6s). The base shape
-    // is MULTIPLIED by the parallax modulation -> the wavy semantic is preserved, no stripes.
-    // v41: REAL PARALLAX - two SEPARATE noise fields at different SCALES (the "scalable, not just fit"):
-    // the FAR layer = coarse/big features (ditherFeat=5) drifting SLOWLY; the NEAR layer = fine/small
-    // features (ditherFeat=1) drifting FASTER. Different scales + different speeds = parallax depth.
-    // No moiré (they're separate fields, not two sines beating). The wavy semantic (waveCol) modulates
-    // both. Each field has its own bounded drift (the "scalable" = the feature size, not just a fit).
-    const dvFar = iihyJNoise(pc + dOffX, prr, IYH_J.ditherSeed, 5)   // the FAR field: coarse, slow drift
-    const dvNear = iihyJNoise(pc + dOffX * (IYH_J.ditherNearSpeed || 1), prr, IYH_J.ditherSeed + 40, IYH_J.ditherNearFeat || 3)   // the NEAR field (v45): the middle scale, breathing with the far layer
-    const waveParallax = waveCol * (0.34 * dvFar + 0.66 * dvNear)   // the WAVY SEMANTIC * the two parallax layers (0.34 far + 0.66 near)
+    // NEW BG ground field (2026-12-14): FAR = coarse 4x4-cell hash blocks,
+    // NEAR = fine Bayer-4 cells; static in space, thresholds breathe in
+    // antiphase (brFar 18 s / brNear 7 s, computed once per frame above).
+    const farH = iihyJHash(pc >> 2, prr >> 2, IYH_J.ditherSeed + 7)
+    const bay = IYH_J_BAYER4[(pc & 3) + ((prr & 3) << 2)] / 16
+    const groundField = Math.max(0, farH * (0.35 + 0.3 * brFar) * 0.9 + bay * (0.35 + 0.3 * brNear) - 0.22)
     let a
     if (isLit) {
       // the FACE line: the coverage (vc in [0,1]) QUANTIZED to the nearest 0.07 STEP (the owner's
       // "clamp to the nearest %0.07 step", NOT a median/average fill). Main lines (vc>=accentConf)
       // -> ~1.0; the rest -> the nearest 7% step.
       a = iihyJStep7(vc)
-    } else {
-      // the GROUND dither ("ocean wave smooth lean" + v41 REAL PARALLAX): the WAVY SEMANTIC (waveCol)
-      // drives TWO SEPARATE noise fields at different scales (the coarse dvFar + the fine dvNear, each
-      // with its own drift speed -> parallax depth, no moiré). QUANTIZED to the 0.07 STEP, FOLDED at
-      // the lines, then VIGNETTED (brighter at the center, darker at the corners/edges).
+    } else if (depthArr && dv > 0) {
+      // VOLUME (2026-12-14): interior depth grade from the rasterized
+      // distance-to-line field — the center (deepest) bricks light dense +
+      // bright, the rim sparse + dim (deterministic speckle, no fill).
+      const grade = dv / 255
+      const speckle = iihyJHash(pc, prr, IYH_J.ditherSeed + 55)
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
-      a = iihyJStep7(waveParallax) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig
+      if (speckle < grade * 0.9) {
+        a = iihyJStep7(0.15 + 0.6 * Math.pow(grade, 1.3)) * (IYH_J.groundAmp || 1) * (1 - lineProx * 0.5) * vig
+      } else {
+        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig
+      }
+    } else {
+      // the GROUND dither (NEW BG 2026-12-14): static ordered-dither field
+      // (far hash blocks + near Bayer), thresholds breathing in antiphase —
+      // no positional slide, so nothing can smear/stretch over time.
+      // QUANTIZED to the 0.07 STEP, FOLDED at the lines, then VIGNETTED.
+      const vdx = pc - vigCx, vdy = prr - vigCy
+      const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
+      a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig
     }
     // NaN fail-safe (v44): `a <= 0.004` is FALSE for NaN, so a corrupted upstream value would draw
     // the brick at the PREVIOUS alpha (ctx.globalAlpha=NaN is silently ignored). Non-finite or
@@ -2557,7 +2606,7 @@ function useIyhBrickCanvas(active, templateId, invert) {
       iiyhRasterizeTemplateCoverage(templateId, invert).then(function (cov) {
         if (cancelled || !cov) return
         covRef.current = cov
-        if (typeof console !== 'undefined') console.info('[iiyh] IYH-J-BRICK coverage -> template ' + templateId + ' (' + cov.length + ' cells)' + (invert ? ' [inverted graphite]' : ''))
+        if (typeof console !== 'undefined') console.info('[iiyh] IYH-J-BRICK coverage -> template ' + templateId + ' (' + (cov.cov ? cov.cov.length : cov.length) + ' cells)' + (invert ? ' [inverted graphite]' : ''))
       })
     }
     return function () { cancelled = true }
