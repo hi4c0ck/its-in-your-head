@@ -2261,6 +2261,54 @@ function iiyhJGlitchTint() {
 // the template SVG onto a white base canvas, measures per-cell line darkness, and
 // scales by IYH_J.rasterGain. Resolves null on any failure (the caller keeps the
 // baked field). DOM-only; a non-DOM context resolves null.
+// VOLUME depth field (2026-12-14, pure fn of the coverage grid):
+// exterior = flood from the border over non-line cells; interior = the
+// rest. Multi-source BFS distance-to-nearest-line inside the interior,
+// normalized (deepest = 1). FACE CORE: radial falloff around the deepest
+// interior point (the medial center of the largest enclosed region — the
+// face) — grade = max(distGrade, radial^1.4 * 0.95) inside the interior.
+// Leak in a contour -> that region reads as exterior (graceful void).
+function iihyJDepthField(covArr, cn, rn) {
+  const thrCov = IYH_FACE_COV.thr
+  const isLineCell = (idx) => covArr[idx] >= thrCov
+  const exterior = new Uint8Array(cn * rn)
+  const fq = []
+  const enqExt = (idx) => { if (!exterior[idx] && !isLineCell(idx)) { exterior[idx] = 1; fq.push(idx) } }
+  for (let c = 0; c < cn; c++) { enqExt(c); enqExt((rn - 1) * cn + c) }
+  for (let r = 0; r < rn; r++) { enqExt(r * cn); enqExt(r * cn + cn - 1) }
+  for (let qi = 0; qi < fq.length; qi++) {
+    const idx = fq[qi], cc = idx % cn, rr2 = (idx / cn) | 0
+    if (cc > 0) enqExt(idx - 1)
+    if (cc < cn - 1) enqExt(idx + 1)
+    if (rr2 > 0) enqExt(idx - cn)
+    if (rr2 < rn - 1) enqExt(idx + cn)
+  }
+  const distF = new Int16Array(cn * rn).fill(-1)
+  const dq = []
+  for (let idx = 0; idx < cn * rn; idx++) if (isLineCell(idx)) { distF[idx] = 0; dq.push(idx) }
+  let maxD = 1, argmaxIdx = -1
+  for (let qi = 0; qi < dq.length; qi++) {
+    const idx = dq[qi], d = distF[idx] + 1, cc = idx % cn, rr2 = (idx / cn) | 0
+    const visit = (j) => { if (distF[j] < 0 && !exterior[j] && !isLineCell(j)) { distF[j] = d; if (d > maxD) { maxD = d; argmaxIdx = j } dq.push(j) } }
+    if (cc > 0) visit(idx - 1)
+    if (cc < cn - 1) visit(idx + 1)
+    if (rr2 > 0) visit(idx - cn)
+    if (rr2 < rn - 1) visit(idx + cn)
+  }
+  const depth = new Uint8Array(cn * rn)
+  if (argmaxIdx < 0) return depth
+  const ac = argmaxIdx % cn, ar = (argmaxIdx / cn) | 0
+  const R = Math.max(8, maxD * 2.2)
+  for (let idx = 0; idx < cn * rn; idx++) {
+    if (distF[idx] <= 0) continue
+    const cc = idx % cn, rr2 = (idx / cn) | 0
+    const grade = Math.pow(distF[idx] / maxD, 0.7)
+    const dc = Math.sqrt((cc - ac) * (cc - ac) + (rr2 - ar) * (rr2 - ar))
+    const radial = dc < R ? Math.pow(1 - dc / R, 1.4) : 0
+    depth[idx] = Math.min(255, Math.round(255 * Math.max(grade, radial * 0.95)))
+  }
+  return depth
+}
 function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
   return new Promise(function (resolve) {
     try {
@@ -2301,43 +2349,7 @@ function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
             }
             out[r * cn + c] = Math.min(255, Math.round(m * 255 * gain))
           }
-          // VOLUME (2026-12-14): distance field over the interior enclosed by
-          // the template's closed contours. Exterior = flood from the border
-          // over non-line cells; interior = the rest. Multi-source BFS
-          // distance-to-nearest-line inside the interior, normalized so the
-          // deepest (central) cells = 255. Leak in a contour -> that region
-          // reads as exterior (graceful: void, like the baked fallback).
-          const thrCov = IYH_FACE_COV.thr
-          const isLineCell = (idx) => out[idx] >= thrCov
-          const exterior = new Uint8Array(cn * rn)
-          const fq = []
-          const enqExt = (idx) => { if (!exterior[idx] && !isLineCell(idx)) { exterior[idx] = 1; fq.push(idx) } }
-          for (let c = 0; c < cn; c++) { enqExt(c); enqExt((rn - 1) * cn + c) }
-          for (let r = 0; r < rn; r++) { enqExt(r * cn); enqExt(r * cn + cn - 1) }
-          for (let qi = 0; qi < fq.length; qi++) {
-            const idx = fq[qi], cc = idx % cn, rr2 = (idx / cn) | 0
-            if (cc > 0) enqExt(idx - 1)
-            if (cc < cn - 1) enqExt(idx + 1)
-            if (rr2 > 0) enqExt(idx - cn)
-            if (rr2 < rn - 1) enqExt(idx + cn)
-          }
-          const distF = new Int16Array(cn * rn).fill(-1)
-          const dq = []
-          for (let idx = 0; idx < cn * rn; idx++) if (isLineCell(idx)) { distF[idx] = 0; dq.push(idx) }
-          let maxD = 1
-          for (let qi = 0; qi < dq.length; qi++) {
-            const idx = dq[qi], d = distF[idx] + 1, cc = idx % cn, rr2 = (idx / cn) | 0
-            const visit = (j) => { if (distF[j] < 0 && !exterior[j] && !isLineCell(j)) { distF[j] = d; if (d > maxD) maxD = d; dq.push(j) } }
-            if (cc > 0) visit(idx - 1)
-            if (cc < cn - 1) visit(idx + 1)
-            if (rr2 > 0) visit(idx - cn)
-            if (rr2 < rn - 1) visit(idx + cn)
-          }
-          const depth = new Uint8Array(cn * rn)
-          for (let idx = 0; idx < cn * rn; idx++) {
-            if (distF[idx] > 0) depth[idx] = Math.min(255, Math.round(255 * Math.pow(distF[idx] / maxD, 0.7)))
-          }
-          resolve({ cov: out, depth: depth })
+          resolve({ cov: out, depth: iihyJDepthField(out, cn, rn) })
         } catch (e2) { resolve(null) }
       }
       img.onerror = function () { resolve(null) }
@@ -2436,6 +2448,15 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   const secs = frame / (IYH_BRICK_FPS || 12)
   const brFar = 0.5 + 0.5 * Math.sin((secs / 18) * 6.2832)
   const brNear = 0.5 + 0.5 * Math.sin((secs / 7) * 6.2832 + 2.1)
+  // VISIBLE TIME FLOW without smear (owner 2026-12-14: pure breathing read
+  // as "no movement"): bounded INTEGER cell offsets, sine-quantized — the
+  // pattern is always sampled at whole cells (crisp at every instant) and
+  // ping-pongs back, so nothing accumulates or stretches. FAR drifts wide
+  // + slow (44 s, +-5 cells), NEAR tight + faster (19 s, +-3) -> parallax.
+  const offFarX = Math.round(5 * Math.sin((secs / 44) * 6.2832))
+  const offFarY = Math.round(3 * Math.sin((secs / 61) * 6.2832 + 1.3))
+  const offNearX = Math.round(3 * Math.sin((secs / 19) * 6.2832 + 0.7))
+  const offNearY = Math.round(2 * Math.sin((secs / 23) * 6.2832 + 2.9))
   // v0.1.26: the GLITCH burst is now FRICTION-DRIVEN — the periodic timer
   // (glitchEvery) is retired. The magenta rip fires ONLY inside the friction
   // window: one `gLen`-frame window after a PULSE friction-lane bubble landed
@@ -2518,9 +2539,12 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
     // NEW BG ground field (2026-12-14): FAR = coarse 4x4-cell hash blocks,
     // NEAR = fine Bayer-4 cells; static in space, thresholds breathe in
     // antiphase (brFar 18 s / brNear 7 s, computed once per frame above).
-    const farH = iihyJHash(pc >> 2, prr >> 2, IYH_J.ditherSeed + 7)
-    const bay = IYH_J_BAYER4[(pc & 3) + ((prr & 3) << 2)] / 16
+    const farH = iihyJHash((pc + offFarX) >> 2, (prr + offFarY) >> 2, IYH_J.ditherSeed + 7)
+    const bay = IYH_J_BAYER4[((pc + offNearX) & 3) + (((prr + offNearY) & 3) << 2)] / 16
     const groundField = Math.max(0, farH * (0.35 + 0.3 * brFar) * 0.9 + bay * (0.35 + 0.3 * brNear) - 0.22)
+    // traveling sheen: a soft diagonal light band sweeping the ground
+    // (9 s period) — time made visible even between offset steps.
+    const sheen = 0.82 + 0.36 * (0.5 + 0.5 * Math.sin((pc * 0.9 - prr * 0.35) * 0.11 - secs * (6.2832 / 9)))
     let a
     if (isLit) {
       // the FACE line: the coverage (vc in [0,1]) QUANTIZED to the nearest 0.07 STEP (the owner's
@@ -2528,17 +2552,19 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // -> ~1.0; the rest -> the nearest 7% step.
       a = iihyJStep7(vc)
     } else if (depthArr && dv > 0) {
-      // VOLUME (2026-12-14): interior depth grade from the rasterized
-      // distance-to-line field — the center (deepest) bricks light dense +
-      // bright, the rim sparse + dim (deterministic speckle, no fill).
-      const grade = dv / 255
-      const speckle = iihyJHash(pc, prr, IYH_J.ditherSeed + 55)
+      // VOLUME RINGS (2026-12-14 v2): the depth grade quantizes into contour
+      // rings with discrete alpha + Bayer density — regions separate as
+      // topographic bands (center dense+bright, rim sparse+dim) instead of
+      // speckle noise. Ring 0 (rim) falls through to the quiet ground.
+      const ring = dv < 36 ? 0 : dv < 88 ? 1 : dv < 148 ? 2 : dv < 205 ? 3 : 4
+      const ringAlpha = [0, 0.3, 0.48, 0.66, 0.85][ring]
+      const ringDens = [0, 0.35, 0.55, 0.75, 0.95][ring]
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
-      if (speckle < grade * 0.9) {
-        a = iihyJStep7(0.15 + 0.6 * Math.pow(grade, 1.3)) * (IYH_J.groundAmp || 1) * (1 - lineProx * 0.5) * vig
+      if (ring > 0 && bay < ringDens) {
+        a = iihyJStep7(ringAlpha) * (0.55 + 0.45 * vig) * (1 - lineProx * 0.4) * (0.9 + 0.2 * sheen)
       } else {
-        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig
+        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * sheen
       }
     } else {
       // the GROUND dither (NEW BG 2026-12-14): static ordered-dither field
@@ -2547,7 +2573,7 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // QUANTIZED to the 0.07 STEP, FOLDED at the lines, then VIGNETTED.
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
-      a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig
+      a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * sheen
     }
     // NaN fail-safe (v44): `a <= 0.004` is FALSE for NaN, so a corrupted upstream value would draw
     // the brick at the PREVIOUS alpha (ctx.globalAlpha=NaN is silently ignored). Non-finite or

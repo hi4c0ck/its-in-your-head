@@ -202,3 +202,17 @@ Still open from Phase 1: dead SVG path removal (`buildIyhPortraitMarkup`
 family + now-unused `iihyJNoise`/`iihyJWave` helpers in the pane) and the
 single frame director (compact+studio still run separate rAF loops).
 Deliberately not bundled into this batch (visual acceptance first).
+
+Owner feedback same evening: pure breathing read as "no movement" (the
+old offset existed so time is seen flowing), and v1 volume read as noise
+without region separation or face emphasis. v2 (same day):
+- Visible time flow: bounded INTEGER cell offsets (sine-quantized,
+  FAR +-5 cells/44 s, NEAR +-3/19 s, antiphase) + a traveling diagonal
+  sheen band (9 s). Pattern always sampled at whole cells = crisp, and
+  ping-pong = nothing accumulates. Bench: corner Jaccard t0 vs t+10 s
+  0.69 (motion visible), t+300 s 0.83 (bounded/returning).
+- Volume RINGS: depth grade quantized to 5 rings with discrete alpha
+  [0,.30,.48,.66,.85] and Bayer density — topographic region separation
+  instead of speckle. Plus FACE CORE in `iihyJDepthField`: radial falloff
+  around the deepest interior point (medial center) lifts the face area.
+  Bench: depth center 255 vs rim 72; center mean alpha 0.57 vs rim 0.32.
