@@ -2437,6 +2437,27 @@ function iiyhFaceZoneForTemplate(templateId, cn, rn) {
     }
   } catch (e) { return null }
 }
+function iiyhPartGridForTemplate(templateId, cn, rn) {
+  const grid = new Uint8Array(cn * rn)
+  try {
+    const def = IYH_PORTRAIT.portraitTemplateDefinition(templateId)
+    const parts = (def && def.parts) || {}
+    const codes = { head: 1, jaw: 2, shoulders: 3, hair_mass: 4 }
+    const entries = Object.keys(parts)
+      .filter((k) => codes[k] && parts[k] && parts[k].region)
+      .map((k) => ({ k, r: parts[k].region, a: parts[k].region.w * parts[k].region.h }))
+      .sort((a, b) => a.a - b.a)
+    const sx = cn / 720, sy = rn / 760
+    for (const e of entries) {
+      const x0 = Math.floor(e.r.x * sx), x1 = Math.ceil((e.r.x + e.r.w) * sx)
+      const y0 = Math.floor(e.r.y * sy), y1 = Math.ceil((e.r.y + e.r.h) * sy)
+      for (let y = Math.max(0, y0); y < Math.min(rn, y1); y++)
+        for (let x = Math.max(0, x0); x < Math.min(cn, x1); x++)
+          if (!grid[y * cn + x]) grid[y * cn + x] = codes[e.k]
+    }
+  } catch (e) { /* graceful: all-zero grid = no highlight */ }
+  return grid
+}
 function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
   return new Promise(function (resolve) {
     try {
@@ -2478,7 +2499,7 @@ function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
             out[r * cn + c] = Math.min(255, Math.round(m * 255 * gain))
           }
           const df = iihyJDepthField(out, cn, rn, iiyhFaceZoneForTemplate(templateId, cn, rn))
-          resolve({ cov: out, depth: df.depth, face: df.face })
+          resolve({ cov: out, depth: df.depth, face: df.face, partGrid: iiyhPartGridForTemplate(templateId, cn, rn) })
         } catch (e2) { resolve(null) }
       }
       img.onerror = function () { resolve(null) }
@@ -2546,6 +2567,9 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   const covArr = (cov && cov.cov) ? cov.cov : cov
   const depthArr = (cov && cov.depth) ? cov.depth : null
   const faceArr = (cov && cov.face) ? cov.face : null
+  const partGrid = (cov && cov.partGrid) ? cov.partGrid : null
+  const actObj = (cov && cov.activity) ? cov.activity : null
+  const PART_NAMES = ['', 'head', 'jaw', 'shoulders', 'hair_mass']
   const cn = IYH_FACE_COV.cn, rn = IYH_FACE_COV.rn
   // LOD: L0 (pool 3) at full view; coarsen ONLY when a brick would fall below
   // ~2 px (the 48px compact instrument at DPR2). Capped at L3 (pool 6).
@@ -2650,6 +2674,12 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       found = true
     }
     if (!found) continue
+    let partAct = 0
+    if (partGrid && actObj) {
+      const ccx = Math.min(cn - 1, pc * pool + (pool >> 1)), rrx = Math.min(rn - 1, prr * pool + (pool >> 1))
+      const pd = partGrid[rrx * cn + ccx]
+      if (pd) partAct = actObj[PART_NAMES[pd]] || 0
+    }
     const vc = cvv / 255                                       // brick "confidence" 0..1
     const contrast = iiyhJContrast(vc)                          // acos spline: [0,1], full at accentConf (0.83+)
     const isLit = cvv >= IYH_FACE_COV.thr                       // a FACE line (the SVG pattern hit here)
@@ -2693,6 +2723,9 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // "clamp to the nearest %0.07 step", NOT a median/average fill). Main lines (vc>=accentConf)
       // -> ~1.0; the rest -> the nearest 7% step.
       a = iihyJStep7(vc)
+      // DATA-DRIVEN HIGHLIGHT (owner): curves whose part is currently
+      // transforming by data (head/jaw/hair/shoulders travel) glow up.
+      if (partAct > 0) a = Math.min(1, a * (1 + 0.6 * partAct))
     } else if (faceArr && fv > 0) {
       // FACE WHITENED (owner v4): inside the face ellipse there is NO ground
       // and NO volume tone at all — only the feature line bricks (isLit
@@ -2770,7 +2803,31 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
 // Self-driven 12fps canvas renderer. The pane's OWN rAF loop (throttled to
 // IYH_BRICK_FPS) draws the field each frame — not a static image. Started when
 // active, re-fit on resize, stopped on cleanup. Returns the <canvas> ref to attach.
-function useIyhBrickCanvas(active, templateId, invert) {
+function iiyhPartActivityFromData(data, templateId, clock) {
+  const act = {}
+  try {
+    const model = IYH_PORTRAIT.buildPortraitModel(data || {})
+    const pt = IYH_PORTRAIT.partTransforms(model, templateId, clock) || {}
+    for (const k of Object.keys(pt)) {
+      const s = String(pt[k] || '')
+      const m = s.match(/translate\((-?[\d.]+)[ ,]+(-?[\d.]+)\)/)
+      const r = s.match(/rotate\((-?[\d.]+)\)/)
+      let mag = 0
+      if (m) mag += Math.hypot(parseFloat(m[1]) || 0, parseFloat(m[2]) || 0)
+      if (r) mag += Math.abs(parseFloat(r[1]) || 0) * 0.8
+      act[k] = Math.min(1, mag / 6)
+    }
+  } catch (e) { /* no data -> no highlight */ }
+  return act
+}
+function useIyhPartActivity(data, templateId) {
+  const ref = useRef({})
+  useEffect(function () {
+    ref.current = iiyhPartActivityFromData(data, templateId, iyhPortraitClockFor('compact', data))
+  }, [data, templateId])
+  return ref
+}
+function useIyhBrickCanvas(active, templateId, invert, activityRef) {
   const ref = useRef(null)
   const covRef = useRef(IYH_FACE_COV_BYTES)   // current brick coverage (baked default; a template raster overrides it)
   // Follow the DRAWING TEMPLATE: on template OR INVERT change, rasterize that face to a 214x240
@@ -2810,6 +2867,7 @@ function useIyhBrickCanvas(active, templateId, invert) {
     const ro = (typeof ResizeObserver !== 'undefined') ? new ResizeObserver(fit) : null
     if (ro) ro.observe(canvas)
     let raf = 0, frame = 0, last = -1000, seed = 0, running = true
+    const actSmooth = {}
     const STEP = 1000 / IYH_BRICK_FPS
     const loop = (ts) => {
       if (!running) return
@@ -2821,7 +2879,12 @@ function useIyhBrickCanvas(active, templateId, invert) {
       const shiftHold = IYH_J.shiftHoldMs || 1300, shiftOn = IYH_J.shiftMs || 400
       const cycle = shiftHold + shiftOn
       const focusShift = cycle > 0 && (ts % cycle) >= shiftHold  // timed FOCUS shift: 1.3s main-line focus, 0.4s the less-visible parts come into focus
-      iiyhBrickCanvasDraw(ctx, canvas.width, canvas.height, frame, seed, covRef.current, focusShift)
+      // smooth part activity toward the poll target (calm highlight moves)
+      const actTgt = (activityRef && activityRef.current) || {}
+      for (const k of Object.keys(actTgt)) actSmooth[k] = (actSmooth[k] || 0) + (actTgt[k] - (actSmooth[k] || 0)) * 0.08
+      for (const k of Object.keys(actSmooth)) if (!(k in actTgt)) actSmooth[k] *= 0.92
+      const drawCov = (covRef.current && covRef.current.cov) ? Object.assign({}, covRef.current, { activity: actSmooth }) : covRef.current
+      iiyhBrickCanvasDraw(ctx, canvas.width, canvas.height, frame, seed, drawCov, focusShift)
     }
     raf = requestAnimationFrame(loop)
     return () => { running = false; cancelAnimationFrame(raf); if (ro) ro.disconnect() }
@@ -2859,7 +2922,8 @@ function IyhPortraitCompact({ data, preferences, size = 48, fill = false }) {
   const [invert, setInvert] = useIyhInvertSource()   // shared: the sidebar toggle + the studio INK checkbox flip together
   // Brick mosaic follows the selected DRAWING TEMPLATE (rasterized per-template
   // coverage); the baked field stands in until the raster resolves / on fallback.
-  const cRef = useIyhBrickCanvas(true, selectedTemplate, invert)
+  const actRef = useIyhPartActivity(data, selectedTemplate)
+  const cRef = useIyhBrickCanvas(true, selectedTemplate, invert, actRef)
   // A relative wrapper holds the canvas + a tiny "ink" toggle in the corner
   // (the strip/dock layout itself is untouched — the button overlays the portrait).
   // fill: the canvas stretches to the module's full height/width (contain-fit via
@@ -2927,7 +2991,8 @@ function IyhPortraitStudio({ data, preferences }) {
           typeof value === 'number' && Number.isFinite(value),
         )
       })
-  const cRef = useIyhBrickCanvas(true, selectedTemplate, invert)   // brick mosaic follows the selected drawing template
+  const actRef = useIyhPartActivity(data, selectedTemplate)
+  const cRef = useIyhBrickCanvas(true, selectedTemplate, invert, actRef)   // brick mosaic follows the selected drawing template
   return jsxs('div', {
     className: 'flex flex-col items-center',
     style: { width: '100%', minHeight: 0, gap: 8 },
