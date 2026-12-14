@@ -2176,7 +2176,7 @@ function iihyJHash(ix, iy, seed) {
 }
 function iihyJNoise(nx, ny, seed, feat) {
   const x = nx / feat, y = ny / feat
-  const ix = x | 0, iy = y | 0
+  const ix = Math.floor(x), iy = Math.floor(y)   // v6: |0 truncates toward zero — negative coords (left edge under dOffX<0) sampled the wrong cell with negative tx = the first-blocks overlap/clamp artifact
   const tx = x - ix, ty = y - iy
   const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty)
   const a = iihyJHash(ix, iy, seed), b = iihyJHash(ix + 1, iy, seed)
@@ -2381,15 +2381,11 @@ function iihyJDepthField(covArr, cn, rn, zone) {
     if (by1 > zy1) zy1 = by1
   }
   if (zx1 >= zx0) {
-    // With a template zone: union feature bbox with it. WITHOUT one: the
-    // feature bbox ALONE defines the zone — unioning the deepest-point
-    // fallback ellipse inflated the zone to the whole silhouette (its
-    // anchor jumps to pockets between strokes).
-    if (zone) {
-      zx0 = Math.min(zx0, fcx - frx); zx1 = Math.max(zx1, fcx + frx)
-      zy0 = Math.min(zy0, fcy - fry); zy1 = Math.max(zy1, fcy + fry)
-    }
-    const padX = (zx1 - zx0) * 0.18 + 5, padY = (zy1 - zy0) * 0.22 + 5
+    // FEATURE bbox alone defines the zone (owner v6: the template head/jaw
+    // boxes whitened the whole head incl. hair — outer parts must keep
+    // their noise/volume). Template zone / deepest-point ellipse remain
+    // only as the no-feature fallback (fcx/frx set above stay in force).
+    const padX = (zx1 - zx0) * 0.25 + 6, padY = (zy1 - zy0) * 0.3 + 6
     zx0 -= padX; zx1 += padX; zy0 -= padY; zy1 += padY
     fcx = (zx0 + zx1) / 2; fcy = (zy0 + zy1) / 2
     frx = Math.max(8, (zx1 - zx0) / 2); fry = Math.max(8, (zy1 - zy0) / 2)
@@ -2676,17 +2672,20 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
     // falloff (sharp leading edge, soft trailing tail = обратная оттяжка
     // с затенением), shaped by counter-drifting noise subfields under the
     // shared pendulum. Bricks static; light rolls between them.
-    const bandSpread = Math.max(4, pm * 0.12)
-    const cA = pm * 0.36 + Math.sin(pc * 0.055 + tsA * 1.35) * (pm * 0.045) + Math.cos(pc * 0.11 - tsA * 0.8) * (pm * 0.02)
+    const bandSpread = Math.max(4, pm * 0.16)
+    const travelA = Math.sin(tsA * 0.5) * (pm * 0.42)
+    const travelB = Math.sin(tsA * 0.5 + 2.4) * (pm * 0.42)
+    const cA = pm * 0.5 + travelA + Math.sin(pc * 0.055 + tsA * 1.35) * (pm * 0.045) + Math.cos(pc * 0.11 - tsA * 0.8) * (pm * 0.02)
     const dA = prr - cA
     const ribA = dA < 0 ? Math.max(0, 1 + dA / (bandSpread * 0.7)) : Math.max(0, 1 - dA / (bandSpread * 1.3))
-    const cB = pm * 0.24 + Math.cos(pc * 0.048 - tsA * 1.15 + 1.2) * (pm * 0.05) + Math.sin(pc * 0.095 + tsA * 0.7) * (pm * 0.022)
+    const cB = pm * 0.5 + travelB + Math.cos(pc * 0.048 - tsA * 1.15 + 1.2) * (pm * 0.05) + Math.sin(pc * 0.095 + tsA * 0.7) * (pm * 0.022)
     const dB = prr - cB
     const ribB = dB < 0 ? Math.max(0, 1 + dB / (bandSpread * 0.8)) : Math.max(0, 1 - dB / (bandSpread * 1.15))
     const noiseA = 0.34 * iihyJNoise(pc + dOffX, prr + dOffY, IYH_J.ditherSeed, 5.5) + 0.66 * iihyJNoise(pc - dOffX * 0.7, prr - dOffY * 0.7, IYH_J.ditherSeed + 40, 3.2)
     const noiseB = 0.4 * iihyJNoise(pc - dOffX * 0.85, prr - dOffY * 0.85, IYH_J.ditherSeed + 12, 6.0) + 0.6 * iihyJNoise(pc + dOffX * 0.5, prr + dOffY * 0.5, IYH_J.ditherSeed + 76, 3.6)
     const grainT = 0.78 + 0.22 * iihyJHash(((pc + grainStep) % 32 + 32) % 32, ((prr % 16) + 16) % 16, IYH_J.ditherSeed + 9)
-    const groundField = Math.max(0, (0.055 + Math.pow(ribA, 1.35) * (0.45 + 0.85 * noiseA) * 0.62 + Math.pow(ribB, 1.4) * (0.4 + 0.85 * noiseB) * 0.5) * grainT)
+    const colGain = 0.75 + 0.45 * iihyJHash(pc, 7, IYH_J.ditherSeed + 31)
+    const groundField = Math.max(0, (0.04 + Math.pow(ribA, 1.35) * (0.45 + 0.85 * noiseA) * 0.45 + Math.pow(ribB, 1.4) * (0.4 + 0.85 * noiseB) * 0.36) * grainT * colGain)
     const bay = IYH_J_BAYER4[(pc & 3) + ((prr & 3) << 2)] / 16 // volume density (static)
     let a
     if (isLit) {
@@ -2706,8 +2705,8 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // contour: near-center faint+clean, rim dense+bright — contours read
       // as separated bands and the face stays a clean void.
       const ring = dv < 36 ? 0 : dv < 88 ? 1 : dv < 148 ? 2 : dv < 205 ? 3 : 4
-      const ringAlpha = [0.1, 0.22, 0.34, 0.46, 0.58][ring]
-      const ringDens = [0.1, 0.3, 0.45, 0.6, 0.75][ring]
+      const ringAlpha = [0.12, 0.28, 0.4, 0.52, 0.64][ring]
+      const ringDens = [0.12, 0.35, 0.5, 0.65, 0.8][ring]
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
       if (ring > 0 && bay < ringDens) {
