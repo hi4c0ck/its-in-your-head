@@ -2273,7 +2273,7 @@ function iiyhJGlitchTint() {
 // contour; EXTERIOR cells also 0 (the separate face mask disambiguates:
 // face=1 cells are whitened outright in the draw, and non-face interior
 // ground is suppressed toward dv->0 via coreFade).
-function iihyJDepthField(covArr, cn, rn) {
+function iihyJDepthField(covArr, cn, rn, zone) {
   const thrCov = IYH_FACE_COV.thr
   const isLineCell = (idx) => covArr[idx] >= thrCov
   const exterior = new Uint8Array(cn * rn)
@@ -2303,11 +2303,13 @@ function iihyJDepthField(covArr, cn, rn) {
   const depth = new Uint8Array(cn * rn)
   const face = new Uint8Array(cn * rn)
   if (argmaxIdx < 0) return { depth: depth, face: face }
-  // FACE CORE (owner v4): anchor = deepest interior point restricted to the
-  // upper 55% of the silhouette bbox (head/face, above the shoulders).
-  // Inside the face ellipse: whitened completely (face=1, depth=0) so the
-  // draw suppresses ground+volume there — features (line bricks) read on a
-  // clean void. Outside: tone rings by distance-to-contour (rim strongest).
+  // FACE ZONE (owner v5: eyes/nose/brows area maximally whitened — v4's
+  // deepest-point anchor sat on the skull vault, wrong place). Preferred:
+  // `zone` in cov-cell units from the template's own part regions (head +
+  // jaw/feature union), computed by the rasterizer. Fallback: deepest
+  // upper-interior point shifted DOWN toward the feature band, enlarged.
+  // The face mask applies to ALL cells in the ellipse (interior or not):
+  // a clean halo around the features beats a leaking contour.
   let mnx = cn, mxx = -1, mny = rn, mxy = -1
   for (let idx = 0; idx < cn * rn; idx++) {
     if (distF[idx] <= 0) continue
@@ -2317,27 +2319,127 @@ function iihyJDepthField(covArr, cn, rn) {
     if (rr2 < mny) mny = rr2
     if (rr2 > mxy) mxy = rr2
   }
-  const yLim = mny + (mxy - mny) * 0.55
-  let bestD = -1, ac = argmaxIdx % cn, ar = (argmaxIdx / cn) | 0
-  for (let idx = 0; idx < cn * rn; idx++) {
-    if (distF[idx] <= 0) continue
-    const rr2 = (idx / cn) | 0
-    if (rr2 <= yLim && distF[idx] > bestD) { bestD = distF[idx]; ac = idx % cn; ar = rr2 }
+  let fcx, fcy, frx, fry
+  if (zone && zone.rx > 0 && zone.ry > 0) {
+    fcx = zone.cx; fcy = zone.cy; frx = zone.rx; fry = zone.ry
+  } else {
+    const yLim = mny + (mxy - mny) * 0.55
+    let bestD = -1, ac = argmaxIdx % cn, ar = (argmaxIdx / cn) | 0
+    for (let idx = 0; idx < cn * rn; idx++) {
+      if (distF[idx] <= 0) continue
+      const rr2 = (idx / cn) | 0
+      if (rr2 <= yLim && distF[idx] > bestD) { bestD = distF[idx]; ac = idx % cn; ar = rr2 }
+    }
+    fcx = ac
+    fcy = ar + (mxy - mny) * 0.06
+    frx = Math.min(70, Math.max(16, (mxx - mnx) * 0.3))
+    fry = Math.min(80, Math.max(18, (mxy - mny) * 0.17))
   }
-  const R = Math.max(8, bestD * 2.2)
-  const frx = Math.min(60, Math.max(14, (mxx - mnx) * 0.22))
-  const fry = Math.min(70, Math.max(16, (mxy - mny) * 0.2))
+  // FEATURE-STROKE union (owner v5: "where eyes/nose/brows are — THAT zone
+  // must be cleaned"): interior line cells that never touch the exterior
+  // are the facial features themselves. Cluster them (8-neighbourhood),
+  // keep central head-band components, union their bbox with the template
+  // zone bbox, expand with margin. The whitening shape becomes a
+  // SUPERELLIPSE (rectangular, exponent 3) — an ellipse cut the brow ends
+  // and mouth corners, exactly the visible garbage at the features.
+  // Components are taken over ALL line cells; a component is a FEATURE
+  // only if NO cell of it touches the exterior (8-neighbourhood). The
+  // silhouette outline is one connected component touching exterior, so
+  // inner rim layers of any stroke thickness stay boundary — dilation
+  // tricks failed exactly there.
+  const compSeen = new Uint8Array(cn * rn)
+  let zx0 = Infinity, zx1 = -Infinity, zy0 = Infinity, zy1 = -Infinity
+  for (let s0 = 0; s0 < cn * rn; s0++) {
+    if (compSeen[s0] || !isLineCell(s0)) continue
+    const cq = [s0]; compSeen[s0] = 1
+    let sx = 0, sy = 0, bx0 = cn, bx1 = -1, by0 = rn, by1 = -1, touchesExt = false
+    for (let qi = 0; qi < cq.length; qi++) {
+      const j = cq[qi], ccj = j % cn, rrj = (j / cn) | 0
+      sx += ccj; sy += rrj
+      if (ccj < bx0) bx0 = ccj
+      if (ccj > bx1) bx1 = ccj
+      if (rrj < by0) by0 = rrj
+      if (rrj > by1) by1 = rrj
+      if (ccj === 0 || rrj === 0 || ccj === cn - 1 || rrj === rn - 1) touchesExt = true
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue
+        const ncc = ccj + dx, nrr = rrj + dy
+        if (ncc < 0 || nrr < 0 || ncc >= cn || nrr >= rn) continue
+        const nj = nrr * cn + ncc
+        if (exterior[nj]) touchesExt = true
+        if (isLineCell(nj) && !compSeen[nj]) { compSeen[nj] = 1; cq.push(nj) }
+      }
+    }
+    if (touchesExt || cq.length < 3) continue
+    const cxm = sx / cq.length, cym = sy / cq.length
+    const Ww = mxx - mnx, Hh = mxy - mny
+    if (cxm < mnx + Ww * 0.2 || cxm > mnx + Ww * 0.8) continue
+    if (cym < mny + Hh * 0.12 || cym > mny + Hh * 0.68) continue
+    if (bx0 < zx0) zx0 = bx0
+    if (bx1 > zx1) zx1 = bx1
+    if (by0 < zy0) zy0 = by0
+    if (by1 > zy1) zy1 = by1
+  }
+  if (zx1 >= zx0) {
+    // With a template zone: union feature bbox with it. WITHOUT one: the
+    // feature bbox ALONE defines the zone — unioning the deepest-point
+    // fallback ellipse inflated the zone to the whole silhouette (its
+    // anchor jumps to pockets between strokes).
+    if (zone) {
+      zx0 = Math.min(zx0, fcx - frx); zx1 = Math.max(zx1, fcx + frx)
+      zy0 = Math.min(zy0, fcy - fry); zy1 = Math.max(zy1, fcy + fry)
+    }
+    const padX = (zx1 - zx0) * 0.18 + 5, padY = (zy1 - zy0) * 0.22 + 5
+    zx0 -= padX; zx1 += padX; zy0 -= padY; zy1 += padY
+    fcx = (zx0 + zx1) / 2; fcy = (zy0 + zy1) / 2
+    frx = Math.max(8, (zx1 - zx0) / 2); fry = Math.max(8, (zy1 - zy0) / 2)
+  }
   for (let idx = 0; idx < cn * rn; idx++) {
-    if (distF[idx] <= 0) continue
     const cc = idx % cn, rr2 = (idx / cn) | 0
-    const ex = (cc - ac) / frx, ey = (rr2 - ar) / fry
-    if (ex * ex + ey * ey < 1) { face[idx] = 1; continue }
+    const ex = (cc - fcx) / frx, ey = (rr2 - fcy) / fry
+    // whiten ONLY inside the silhouette (interior or line cells) — the
+    // exterior ground near the face keeps the bg continuity, no oval cut.
+    if (Math.pow(Math.abs(ex), 3) + Math.pow(Math.abs(ey), 3) < 1 && (distF[idx] > 0 || isLineCell(idx))) { face[idx] = 1; continue }
+    if (distF[idx] <= 0) continue
     const grade = Math.pow(distF[idx] / maxD, 0.7)
-    const dc = Math.sqrt((cc - ac) * (cc - ac) + (rr2 - ar) * (rr2 - ar))
-    const radial = dc < R ? Math.pow(1 - dc / R, 1.4) : 0
+    const ed = Math.sqrt(ex * ex + ey * ey)
+    const radial = ed < 2 ? Math.pow(Math.max(0, 1 - ed / 2), 1.4) * 0.5 : 0
     depth[idx] = Math.min(255, Math.round(255 * (1 - Math.max(grade, radial * 0.95))))
   }
   return { depth: depth, face: face }
+}
+// Face zone in cov-cell units from the template's OWN part regions
+// (owner v5): union of head/jaw/brow/eye/nose/mouth/face part regions from
+// portraitTemplateDefinition (viewBox 720x760 -> cov cells), slightly
+// EXPANDED (1.25x radii) so the whole feature band (brows..mouth) plus a
+// clean halo is whitened. Returns null on any failure (depth-field
+// fallback heuristic then applies).
+function iiyhFaceZoneForTemplate(templateId, cn, rn) {
+  try {
+    const def = IYH_PORTRAIT.portraitTemplateDefinition(templateId)
+    const parts = (def && def.parts) || {}
+    const names = ['head', 'jaw', 'brow', 'eye', 'nose', 'mouth', 'face', 'gaze']
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, found = false
+    for (const k of Object.keys(parts)) {
+      const lk = k.toLowerCase()
+      if (!names.some((n) => lk.includes(n))) continue
+      const r = parts[k] && parts[k].region
+      if (!r || typeof r.x !== 'number' || typeof r.w !== 'number') continue
+      found = true
+      if (r.x < x0) x0 = r.x
+      if (r.y < y0) y0 = r.y
+      if (r.x + r.w > x1) x1 = r.x + r.w
+      if (r.y + r.h > y1) y1 = r.y + r.h
+    }
+    if (!found) return null
+    const sx = cn / 720, sy = rn / 760
+    return {
+      cx: ((x0 + x1) / 2) * sx,
+      cy: ((y0 + y1) / 2) * sy,
+      rx: Math.max(8, ((x1 - x0) / 2) * sx * 1.25),
+      ry: Math.max(8, ((y1 - y0) / 2) * sy * 1.25),
+    }
+  } catch (e) { return null }
 }
 function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
   return new Promise(function (resolve) {
@@ -2379,7 +2481,7 @@ function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
             }
             out[r * cn + c] = Math.min(255, Math.round(m * 255 * gain))
           }
-          const df = iihyJDepthField(out, cn, rn)
+          const df = iihyJDepthField(out, cn, rn, iiyhFaceZoneForTemplate(templateId, cn, rn))
           resolve({ cov: out, depth: df.depth, face: df.face })
         } catch (e2) { resolve(null) }
       }
@@ -2488,9 +2590,6 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   const dOffX = -Math.sin(tsA * 0.22 * 6.2832) * ((pn - 1) * 0.18)
   const dOffY = Math.sin(tsA * 0.17 * 6.2832 + 1.1) * ((pm - 1) * 0.1)
   const grainStep = Math.floor(secs / 0.62)
-  const sweepW = pn + pm * 0.4
-  const cBand1 = ((secs * pn * 0.32) % (sweepW * 1.4)) - sweepW * 0.2
-  const cBand2 = sweepW * 1.2 - ((secs * pn * 0.21 + sweepW * 0.7) % (sweepW * 1.4))
   // v0.1.26: the GLITCH burst is now FRICTION-DRIVEN — the periodic timer
   // (glitchEvery) is retired. The magenta rip fires ONLY inside the friction
   // window: one `gLen`-frame window after a PULSE friction-lane bubble landed
@@ -2571,21 +2670,23 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
     }
     // proximity to the lines (0 = deep void, 1 = on/near a line or the shifted-left fold band)
     const lineProx = Math.min(1, Math.max(cvv, cvvL) / lineFoldThr)
-    // AURORA ground (owner v4): counter-drifting value-noise + two light
-    // ribbons sweeping the diagonal in opposite directions, each with a
-    // dim wake trailing its front (обратная оттяжка с затенением).
-    const diag = pc - prr * 0.4
-    const noiseFar = iihyJNoise(pc + dOffX, prr + dOffY, IYH_J.ditherSeed, 5)
-    const noiseNear = iihyJNoise(pc - dOffX * 0.7, prr - dOffY * 0.7, IYH_J.ditherSeed + 40, 3)
+    // AURORA ground v5 (owner: the diagonal sweep read as aggressive
+    // VERTICAL stripes — back to the file's HORIZONTAL ribbons): two
+    // sine-wave bands roll across the rows in opposite phases, ASYMMETRIC
+    // falloff (sharp leading edge, soft trailing tail = обратная оттяжка
+    // с затенением), shaped by counter-drifting noise subfields under the
+    // shared pendulum. Bricks static; light rolls between them.
+    const bandSpread = Math.max(4, pm * 0.12)
+    const cA = pm * 0.36 + Math.sin(pc * 0.055 + tsA * 1.35) * (pm * 0.045) + Math.cos(pc * 0.11 - tsA * 0.8) * (pm * 0.02)
+    const dA = prr - cA
+    const ribA = dA < 0 ? Math.max(0, 1 + dA / (bandSpread * 0.7)) : Math.max(0, 1 - dA / (bandSpread * 1.3))
+    const cB = pm * 0.24 + Math.cos(pc * 0.048 - tsA * 1.15 + 1.2) * (pm * 0.05) + Math.sin(pc * 0.095 + tsA * 0.7) * (pm * 0.022)
+    const dB = prr - cB
+    const ribB = dB < 0 ? Math.max(0, 1 + dB / (bandSpread * 0.8)) : Math.max(0, 1 - dB / (bandSpread * 1.15))
+    const noiseA = 0.34 * iihyJNoise(pc + dOffX, prr + dOffY, IYH_J.ditherSeed, 5.5) + 0.66 * iihyJNoise(pc - dOffX * 0.7, prr - dOffY * 0.7, IYH_J.ditherSeed + 40, 3.2)
+    const noiseB = 0.4 * iihyJNoise(pc - dOffX * 0.85, prr - dOffY * 0.85, IYH_J.ditherSeed + 12, 6.0) + 0.6 * iihyJNoise(pc + dOffX * 0.5, prr + dOffY * 0.5, IYH_J.ditherSeed + 76, 3.6)
     const grainT = 0.78 + 0.22 * iihyJHash(((pc + grainStep) % 32 + 32) % 32, ((prr % 16) + 16) % 16, IYH_J.ditherSeed + 9)
-    const band1 = Math.max(0, 1 - Math.abs(diag - cBand1) / (pn * 0.16))
-    const band2 = Math.max(0, 1 - Math.abs(diag - cBand2) / (pn * 0.2))
-    const ribbon = Math.pow(band1, 1.35) * 0.62 + Math.pow(band2, 1.4) * 0.5
-    const wake1 = diag < cBand1 ? Math.exp(-(cBand1 - diag) / (pn * 0.16)) : 0
-    const wake2 = diag > cBand2 ? Math.exp(-(diag - cBand2) / (pn * 0.2)) : 0
-    const shade = 1 - 0.45 * Math.max(wake1, wake2)
-    const noiseMix = 0.42 * noiseFar + 0.58 * noiseNear
-    const groundField = Math.max(0, (0.055 + ribbon * (0.4 + 0.85 * noiseMix)) * grainT) * shade
+    const groundField = Math.max(0, (0.055 + Math.pow(ribA, 1.35) * (0.45 + 0.85 * noiseA) * 0.62 + Math.pow(ribB, 1.4) * (0.4 + 0.85 * noiseB) * 0.5) * grainT)
     const bay = IYH_J_BAYER4[(pc & 3) + ((prr & 3) << 2)] / 16 // volume density (static)
     let a
     if (isLit) {

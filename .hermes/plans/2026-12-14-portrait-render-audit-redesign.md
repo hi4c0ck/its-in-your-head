@@ -229,6 +229,22 @@ face must carry LESS tone, exactly the opposite". v3:
   faint), interior ground suppressed toward the core (35%). Bench:
   depth center tone 0 vs rim 183; center mean alpha 0.13 vs rim 0.65.
 
+Owner v5: diagonal sweep read as aggressive VERTICAL stripes (irritating
+over long work) — back to the file's HORIZONTAL aurora ribbons; plus the
+v4 face zone was wrong at the features (ellipse cut brow ends/mouth
+corners; deepest-point anchor jumps to pockets between strokes).
+- BG v5: two horizontal sine ribbons (centers roll across rows in
+  opposite phases, asymmetric falloff sharp-front/soft-tail) shaped by
+  counter-drifting noise under the pendulum. No diagonal sweep stripes.
+- FACE ZONE v5: feature strokes = line components that never touch the
+  exterior (silhouette outline is one touching component — dilation
+  tricks failed on stroke thickness); central-band components union into
+  a bbox expanded by margin, SUPERELLIPSE shape, whitening only inside
+  the silhouette. Template zone (when present) unions on top; without
+  one, features alone define the zone (fallback ellipse abandoned there
+  because its anchor inflates to the whole silhouette). Bench: brow-eye
+  gap whitened, mouth corner whitened, rim/exterior not; suites green.
+
 Owner v4 (with pixel-aurora-playground attached): "start over" — BG must
 be a SHARP oncoming counter-parallax (two layers at different speeds +
 reverse pullback with shading, not a plain flow); face center maximally
