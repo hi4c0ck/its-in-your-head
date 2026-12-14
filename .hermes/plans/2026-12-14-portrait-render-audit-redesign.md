@@ -1,0 +1,172 @@
+# Portrait render audit + redesign (2026-12-14)
+
+Scope: how the final portrait image is built in the live pane
+(`desktop/plugin.js` + `desktop/portrait-engine.mjs`), measured costs,
+vulnerabilities/drift, and a phased redesign so further portrait work
+lands on one live path instead of three.
+
+Companion: `PORTRAIT-AUTHORING.md` (template contract — still valid for
+the engine), `MOVEMENT-CONTRACT.md` (stages 1–5, engine-level DONE).
+
+## What actually renders today (the three truths)
+
+1. **Live pane (both compact dock AND expanded studio): brick canvas.**
+   `IyhPortraitCompact` and `IyhPortraitStudio` both mount only
+   `<canvas>` driven by `useIyhBrickCanvas` (12 fps rAF throttle):
+   per-frame `iiyhBrickCanvasDraw(ctx, w, h, frame, seed, cov,
+   focusShift)` over a coverage grid rasterized ONCE per
+   template/invert change from `buildPortraitSvg({}, {clock: 0})` —
+   the REST template drawing, no live data. Live axes/portrait data
+   never reach the visible image; only template choice + INK invert +
+   shimmer/focus-shift/glitch animation move pixels.
+2. **Dead SVG path:** `buildIyhPortraitMarkup` (buildPortraitSvg +
+   `applyBrickMaskToSvg` brick-rect string) has **zero callers** in
+   plugin.js. The whole live-apply machinery (pane poll clock,
+   movementFor/expressionFor/partTransforms per poll) feeds this dead
+   path, and the tuner's pixel acceptance validates it.
+3. **Engine source of truth** (`portrait-engine.mjs`, spliced into
+   plugin.js by `tools/build-inline-engine.mjs`): pure, deterministic,
+   well-escaped — but see V1: it had silently diverged from the
+   shipped inline copy.
+
+## Measured costs (2026-12-14, node bench on this machine)
+
+| Path | Cost |
+|---|---|
+| `buildPortraitSvg` compact (3 templates) | 0.25–0.44 ms/build, 5.0–11.7 KB, ~31–77 elements |
+| `buildPortraitSvg` studio | 0.24–0.52 ms/build, ~10–12 KB, ~73–79 elements |
+| `iiyhJBrickRects` (dead SVG brick string) | **5.64 ms/call, 335 KB string, 4136 `<rect>`** |
+| Canvas frame (studio, pool=1) | full 214×240 grid scan (51,360 cells, `pow` per lit brick) + ~3.5k fillRects @12fps |
+| Canvas frame (compact 48px) | LOD pool up to 6 → ~1.4k pooled cells @12fps |
+| Rasterize coverage (template/invert switch) | Image decode + 720×760 getImageData + 51k-cell reduce, one-time tens of ms |
+| Polls (all `refetchIntervalInBackground: true`) | /portrait 850 ms, /pulse 2 s, /metrics+/drift 5 s — forever, incl. backgrounded dock (correlates with plugin_host_child CPU burn) |
+
+Engine string-building is NOT a problem. The costs are: duplicated
+canvas loops (strip always mounted + studio when expanded), full-grid
+scans per frame, and unconditional background polling.
+
+## Vulnerabilities / defects
+
+- **V1 — source-of-truth drift (fixed 2026-12-14, gate added).**
+  Inline copy in shipped plugin.js had spec-§5 geometry
+  (`deviation = 2V−1`, confidence never folded in; fix c11bb42,
+  v0.1.23) while `portrait-engine.mjs` kept `deviation * c`
+  (Stage-1 aa07d80). Editing the wrong side shipped the wrong
+  geometry; NO CI gate caught it (no portrait suites, no drift check
+  in CI). Fixed: `.mjs` aligned to spec, rebuild is a no-op,
+  tuner regenerated, CI now runs the drift gate + every
+  `test_desktop_*.mjs` suite.
+- **V2 — live data does not reach the visible portrait.** Coverage is
+  rasterized from `{}` rest data; `buildPortraitSvg` live calls are
+  dead. Any future portrait-data fix lands on path (2) and changes
+  nothing on screen — the exact class of the Dec-12 "old portrait"
+  complaint. Tests pin the dead path's determinism/motion while the
+  live path (canvas) has no equivalent axis-reactivity tests.
+- **V3 — security posture is otherwise sound, keep it that way.**
+  Engine: `esc()` whitelists ids to `[A-Za-z0-9_-]{≤48}`, `cssColor`
+  accepts only `#rgb/#rrggbb` else fallback, `xmlText` escapes text,
+  numeric formatter `f()` toFixed(2). Rasterize loads SVG via
+  `<img>` (script-free context) ✓. `dangerouslySetInnerHTML` used
+  once (hidden atlas defs, internal constants). Residual risks:
+  `buildPortraitSvg` THROWS on unknown template id (rasterize
+  catches → baked fallback ✓; any future direct caller must catch);
+  `template.render` is arbitrary code by design (same trust domain);
+  selected-template id is settings-DB-controlled — keep the
+  catch-all fallback path when adding new callers.
+- **V4 — frame-loop leaks/perf.** Canvas loops clean up correctly
+  (cancel rAF + RO disconnect ✓), rAF auto-pauses when the tab is
+  hidden ✓. But: two independent loops (compact + studio) can run
+  simultaneously; each rescans its grid every frame even when
+  coverage/seed/frame-bucket unchanged; `secs = frame/60` in
+  `iiyhBrickCanvasDraw` assumes 60 fps while frames advance at
+  12 fps → dither drift oscillation runs 5× slower than its
+  constants intend (50–70 s periods instead of 10–14 s).
+- **V5 — poll waste.** Portrait poll at 850 ms with
+  `refetchIntervalInBackground: true` recomputes /portrait in the
+  dashboard child forever. The clock-advance design needs the poll,
+  but only while the pane is visible; React Query already pauses
+  on window blur — backgrounded-but-visible dock tabs still pay.
+- **V6 — duplication/sync burden.** 426 KB single-file pane; engine
+  block (~103 KB) duplicated into tuner HTML (regenerated 2026-12-14,
+  sha ccf077f33c67); brick block incl. baked coverage duplicated
+  across 4 live copies — the Nov-11-stale-copy incident class.
+  Any pane change must sync all copies + rebuild inline + regen
+  tuner (PORTRAIT-AUTHORING §9 gates) — easy to miss one.
+- **V7 — dead-code gravity.** `buildIyhPortraitMarkup`,
+  `applyBrickMaskToSvg`, `iiyhJBrickRects` (335 KB string builder),
+  `portraitDataUrl` have no live callers. They still get edited,
+  tested, and can regress silently — or be mistaken for the live
+  path by the next editor (as nearly happened in this audit).
+
+## Target design (phased, each phase independently shippable)
+
+### Phase 0 — integrity (DONE 2026-12-14)
+- `.mjs` aligned to spec geometry; rebuild no-op; tuner regenerated.
+- CI: drift gate (`build-inline-engine` + `git diff --exit-code`)
+  + all `test_desktop_*.mjs` suites.
+- Gate: CI green; strip pin re-baselined with reason comment.
+
+### Phase 1 — one live path, explicit
+Decide the brick aesthetic stays (owner-locked J field). Make the
+canvas THE portrait renderer in code structure, not by accident:
+- Delete `buildIyhPortraitMarkup`/`applyBrickMaskToSvg`/
+  `iiyhJBrickRects`/`portraitDataUrl` from the pane (keep engine
+  builders — rasterize still needs `buildPortraitSvg`), OR keep
+  them behind a named `IYH_SVG_PORTRAIT` flag defaulting off for
+  one release. No silent dead code either way.
+- Move brick canvas code into a named block with its own START/END
+  markers (like PORTCLOCK) so tests can extract+pin it.
+- Fix `secs = frame/60` → use real elapsed ms/1000.
+- Single frame director: one rAF loop service shared by compact +
+  studio canvases (register/unregister), pause-all on
+  `document.hidden`, skip draw when (frame, seed, coverage,
+  modulation) unchanged since last presented frame.
+- Gate: existing suites green; new unit pins for director
+  pause/dirty-skip (extracted-block style like portrait_clock).
+
+### Phase 2 — live signal into bricks (analytic modulation)
+Keep per-template coverage (static silhouette). Feed live data by
+modulating bricks analytically — no re-raster per poll:
+- At rasterize time also rasterize (or derive from template defs)
+  per-part region masks: gaze/brow/mouth/head/shoulder bounding
+  boxes in cell coordinates (template parts already declare
+  regions in viewBox units — reuse them).
+- Per poll, compute `expressionFor(model, template)` once in the
+  pane (already pure/deterministic) and pass a compact modulation
+  vector to the draw: per-region gain (1 + k·channel), drift
+  amplitude ∝ signalStrength, focus-shift weighting ∝ friction
+  evidence. Rest data → modulation = identity → byte-identical
+  rest field (rest invariance preserved).
+- Cost: one engine `buildPortraitModel`+`expressionFor` per poll
+  (~0.3 ms measured class) + per-cell gain lookup from a small
+  region-id grid (precomputed Uint8Array, no per-frame geometry).
+- Tests: determinism (same poll sequence → same frames), rest
+  invariance (neutral data → baseline field), channel→region gain
+  direction, 48px visibility re-measure via tuner (extended to
+  canvas raster, not only SVG).
+- Alternative considered: periodic re-raster per poll (Image
+  decode + 720×760 reduce ≈ tens of ms @0.85 s cadence) — rejected
+  as default; keep as possible studio-only enhancement behind flag.
+
+### Phase 3 — optional studio fidelity
+If owner wants the line drawing back in the expanded view:
+revive SVG studio ONLY there (compact stays bricks), gated by the
+Phase-1 flag, with `iiyhJBrickRects` either deleted (pure SVG) or
+capped (pool ≥2 → ≤~1k rects). The 335 KB/4136-rect string at
+850 ms cadence is not shippable as-is.
+
+## Non-goals
+- No new perception machinery (controls derive only from existing
+  six axes + confidence — PORTRAIT-AUTHORING §10 stays).
+- No catalog/version moves in these phases.
+- No renderer rewrite to canvas-2D paths / WebGL — brick field is
+  the locked aesthetic; the fix is plumbing + scheduling.
+
+## Adaptation observation (2026-12-14)
+Live DB has NO `adaptation_stats` meta key: zero persisted injections
+ever. Behavior unchanged by the Dec-14 lanes (new backend code loads
+at gateway/plugin restart; relevance-attach is in-memory only and
+rules scoring ignores unknown capsule keys). After restart, watch
+`meta.adaptation_stats` — the first fires, if any, will come from
+banks finally accumulating (Lane A) under tier-0 thresholds whose
+adoption gates (0.6/0.4) remain uncalibrated (known G2 follow-up).

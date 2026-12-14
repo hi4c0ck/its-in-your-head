@@ -62,3 +62,22 @@ jobs:
 
       - name: Desktop theme-compat tests
         run: node tests/test_desktop_themecompat.mjs
+
+      # Portrait engine drift gate + suites (2026-12-14): the inline
+      # engine block in plugin.js is GENERATED from portrait-engine.mjs;
+      # a hand edit on either side once shipped a confidence-geometry
+      # divergence (spec §5) that no gate caught. Rebuild must be a
+      # no-op, and every desktop suite must pass in CI, not only locally.
+      - name: Portrait engine drift gate
+        shell: bash
+        run: |
+          node tools/build-inline-engine.mjs
+          git diff --exit-code -- desktop/plugin.js
+
+      - name: Desktop portrait suites
+        shell: bash
+        run: |
+          for f in tests/test_desktop_*.mjs; do
+            echo "== $f"
+            node "$f"
+          done

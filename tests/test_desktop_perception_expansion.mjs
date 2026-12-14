@@ -132,7 +132,11 @@ assert.ok(strip.length > 0, 'Strip region found')
 // continues while the dock tab is backgrounded — an intentional strip
 // edit. The pane copy at desktop-plugins/ keeps the previous pin until the
 // next user-approved pane sync (v0.1.28 deploy).
-const STRIP_SHA = 'e9a6a7f326451a7c87b82f4c83dcaac1d3c3f40a950fd1b752842a3661955b11'
+// Re-baselined (2026-12-14 Lane B encoder canon): the Strip encoder
+// switcher now displays encoder_effective + worker state from
+// /settings + /engine-status instead of the persisted wish.
+// Intentional strip edit.
+const STRIP_SHA = 'c8964987f8b94670416b65e94f400cd8e460d5db45beb721ae504c5d7c9b85b6'
 assert.equal(createHash('sha256').update(strip).digest('hex'), STRIP_SHA,
   '96px strip source byte-identical to the full-height-portrait baseline')
 ok(true, 'strip byte-identity snapshot pinned')
