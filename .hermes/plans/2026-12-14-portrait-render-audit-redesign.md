@@ -216,3 +216,15 @@ without region separation or face emphasis. v2 (same day):
   instead of speckle. Plus FACE CORE in `iihyJDepthField`: radial falloff
   around the deepest interior point (medial center) lifts the face area.
   Bench: depth center 255 vs rim 72; center mean alpha 0.57 vs rim 0.32.
+
+Owner v3 same evening: "move stronger — feel a universe falling away
+behind us" (DarkSynth-at-work immersion) and "you inverted my idea: the
+face must carry LESS tone, exactly the opposite". v3:
+- Endless INTEGER drift: FAR 1.4 cells/s, NEAR 3.1 cells/s diagonal
+  (2.2x parallax), sheen strengthened. Safe forever: pure hash sampling
+  at integer coords (the old failure was fractional sampling, not motion).
+  Bench: corner Jaccard t0 vs +10 s 0.73, no NaN at frame 120000.
+- INVERTED volume: depth byte = interior TONE grade = 255*(1-grade) —
+  0 at face core, 255 at rim; rings on tone (rim dense+bright, center
+  faint), interior ground suppressed toward the core (35%). Bench:
+  depth center tone 0 vs rim 183; center mean alpha 0.13 vs rim 0.65.

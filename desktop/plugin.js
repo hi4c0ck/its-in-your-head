@@ -2266,8 +2266,11 @@ function iiyhJGlitchTint() {
 // rest. Multi-source BFS distance-to-nearest-line inside the interior,
 // normalized (deepest = 1). FACE CORE: radial falloff around the deepest
 // interior point (the medial center of the largest enclosed region — the
-// face) — grade = max(distGrade, radial^1.4 * 0.95) inside the interior.
-// Leak in a contour -> that region reads as exterior (graceful void).
+// face) — grade = max(distGrade, radial^1.4 * 0.95).
+// INVERTED output (owner v3: "you inverted my idea — face must carry LESS
+// tone, exactly the opposite"): the returned byte is interior TONE grade =
+// 255 * (1 - grade): 0 at the face core (clean void), 255 at the rim just
+// inside the contour. Leak in a contour -> exterior (graceful void).
 function iihyJDepthField(covArr, cn, rn) {
   const thrCov = IYH_FACE_COV.thr
   const isLineCell = (idx) => covArr[idx] >= thrCov
@@ -2305,7 +2308,7 @@ function iihyJDepthField(covArr, cn, rn) {
     const grade = Math.pow(distF[idx] / maxD, 0.7)
     const dc = Math.sqrt((cc - ac) * (cc - ac) + (rr2 - ar) * (rr2 - ar))
     const radial = dc < R ? Math.pow(1 - dc / R, 1.4) : 0
-    depth[idx] = Math.min(255, Math.round(255 * Math.max(grade, radial * 0.95)))
+    depth[idx] = Math.min(255, Math.round(255 * (1 - Math.max(grade, radial * 0.95))))
   }
   return depth
 }
@@ -2448,15 +2451,16 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   const secs = frame / (IYH_BRICK_FPS || 12)
   const brFar = 0.5 + 0.5 * Math.sin((secs / 18) * 6.2832)
   const brNear = 0.5 + 0.5 * Math.sin((secs / 7) * 6.2832 + 2.1)
-  // VISIBLE TIME FLOW without smear (owner 2026-12-14: pure breathing read
-  // as "no movement"): bounded INTEGER cell offsets, sine-quantized — the
-  // pattern is always sampled at whole cells (crisp at every instant) and
-  // ping-pongs back, so nothing accumulates or stretches. FAR drifts wide
-  // + slow (44 s, +-5 cells), NEAR tight + faster (19 s, +-3) -> parallax.
-  const offFarX = Math.round(5 * Math.sin((secs / 44) * 6.2832))
-  const offFarY = Math.round(3 * Math.sin((secs / 61) * 6.2832 + 1.3))
-  const offNearX = Math.round(3 * Math.sin((secs / 19) * 6.2832 + 0.7))
-  const offNearY = Math.round(2 * Math.sin((secs / 23) * 6.2832 + 2.9))
+  // FALLING-THROUGH drift (owner v3: "feel a whole universe falling away
+  // behind us"): ENDLESS integer cell offsets — FAR 1.4 cells/s, NEAR
+  // 3.1 cells/s (2.2x parallax ratio), diagonal. Safe forever because the
+  // field is a pure hash of the sampled integer coords (no texture to
+  // stretch, no wrap needed, arithmetic is exact int32) — the old design's
+  // failure was FRACTIONAL sampling of a sliding field, not motion itself.
+  const driftFarX = Math.floor(secs * (IYH_J.bgDriftFar ?? 1.4))
+  const driftFarY = Math.floor(secs * 0.5)
+  const driftNearX = Math.floor(secs * (IYH_J.bgDriftNear ?? 3.1))
+  const driftNearY = Math.floor(secs * 1.1)
   // v0.1.26: the GLITCH burst is now FRICTION-DRIVEN — the periodic timer
   // (glitchEvery) is retired. The magenta rip fires ONLY inside the friction
   // window: one `gLen`-frame window after a PULSE friction-lane bubble landed
@@ -2539,12 +2543,12 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
     // NEW BG ground field (2026-12-14): FAR = coarse 4x4-cell hash blocks,
     // NEAR = fine Bayer-4 cells; static in space, thresholds breathe in
     // antiphase (brFar 18 s / brNear 7 s, computed once per frame above).
-    const farH = iihyJHash((pc + offFarX) >> 2, (prr + offFarY) >> 2, IYH_J.ditherSeed + 7)
-    const bay = IYH_J_BAYER4[((pc + offNearX) & 3) + (((prr + offNearY) & 3) << 2)] / 16
+    const farH = iihyJHash((pc + driftFarX) >> 2, (prr + driftFarY) >> 2, IYH_J.ditherSeed + 7)
+    const bay = IYH_J_BAYER4[((pc + driftNearX) & 3) + (((prr + driftNearY) & 3) << 2)] / 16
     const groundField = Math.max(0, farH * (0.35 + 0.3 * brFar) * 0.9 + bay * (0.35 + 0.3 * brNear) - 0.22)
     // traveling sheen: a soft diagonal light band sweeping the ground
     // (9 s period) — time made visible even between offset steps.
-    const sheen = 0.82 + 0.36 * (0.5 + 0.5 * Math.sin((pc * 0.9 - prr * 0.35) * 0.11 - secs * (6.2832 / 9)))
+    const sheen = 0.75 + 0.5 * (0.5 + 0.5 * Math.sin((pc * 0.9 - prr * 0.35) * 0.11 - secs * (6.2832 / 9)))
     let a
     if (isLit) {
       // the FACE line: the coverage (vc in [0,1]) QUANTIZED to the nearest 0.07 STEP (the owner's
@@ -2552,19 +2556,22 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // -> ~1.0; the rest -> the nearest 7% step.
       a = iihyJStep7(vc)
     } else if (depthArr && dv > 0) {
-      // VOLUME RINGS (2026-12-14 v2): the depth grade quantizes into contour
-      // rings with discrete alpha + Bayer density — regions separate as
-      // topographic bands (center dense+bright, rim sparse+dim) instead of
-      // speckle noise. Ring 0 (rim) falls through to the quiet ground.
+      // VOLUME RINGS, INVERTED (owner v3: face carries LESS tone — the
+      // opposite of v1/v2): depth byte = interior TONE grade (0 at the face
+      // core, 255 at the rim). Rings quantize tone by distance from the
+      // contour: near-center faint+clean, rim dense+bright — contours read
+      // as separated bands and the face stays a clean void.
       const ring = dv < 36 ? 0 : dv < 88 ? 1 : dv < 148 ? 2 : dv < 205 ? 3 : 4
-      const ringAlpha = [0, 0.3, 0.48, 0.66, 0.85][ring]
-      const ringDens = [0, 0.35, 0.55, 0.75, 0.95][ring]
+      const ringAlpha = [0.15, 0.35, 0.5, 0.68, 0.8][ring]
+      const ringDens = [0.15, 0.5, 0.7, 0.85, 0.95][ring]
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
       if (ring > 0 && bay < ringDens) {
         a = iihyJStep7(ringAlpha) * (0.55 + 0.45 * vig) * (1 - lineProx * 0.4) * (0.9 + 0.2 * sheen)
       } else {
-        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * sheen
+        // interior ground is SUPPRESSED toward the face core (dv->0 dims it
+        // to 35%) — the face reads clean against its own rim tone.
+        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * sheen * (0.35 + 0.65 * (dv / 255))
       }
     } else {
       // the GROUND dither (NEW BG 2026-12-14): static ordered-dither field
