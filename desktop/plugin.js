@@ -2499,7 +2499,7 @@ function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
             out[r * cn + c] = Math.min(255, Math.round(m * 255 * gain))
           }
           const df = iihyJDepthField(out, cn, rn, iiyhFaceZoneForTemplate(templateId, cn, rn))
-          resolve({ cov: out, depth: df.depth, face: df.face, partGrid: iiyhPartGridForTemplate(templateId, cn, rn) })
+          resolve({ cov: out, depth: df.depth, face: df.face, partGrid: iiyhPartGridForTemplate(templateId, cn, rn), invert: !!invert })
         } catch (e2) { resolve(null) }
       }
       img.onerror = function () { resolve(null) }
@@ -2569,6 +2569,11 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   const faceArr = (cov && cov.face) ? cov.face : null
   const partGrid = (cov && cov.partGrid) ? cov.partGrid : null
   const actObj = (cov && cov.activity) ? cov.activity : null
+  // INK=false (inverted graphite): the OTHER contour (primary lines incl.
+  // eyes/mouth/brows) becomes the main one, and the bright bg layers must
+  // recede to an ANIMATED SHADOW role — damped, never removed, while the
+  // lit main-contour bricks keep (slightly boosted) visibility.
+  const invMode = !!(cov && cov.invert)
   const PART_NAMES = ['', 'head', 'jaw', 'shoulders', 'hair_mass']
   const cn = IYH_FACE_COV.cn, rn = IYH_FACE_COV.rn
   // LOD: L0 (pool 3) at full view; coarsen ONLY when a brick would fall below
@@ -2715,7 +2720,7 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
     const noiseB = 0.4 * iihyJNoise(pc - dOffX * 0.85, prr - dOffY * 0.85, IYH_J.ditherSeed + 12, 6.0) + 0.6 * iihyJNoise(pc + dOffX * 0.5, prr + dOffY * 0.5, IYH_J.ditherSeed + 76, 3.6)
     const grainT = 0.78 + 0.22 * iihyJHash(((pc + grainStep) % 32 + 32) % 32, ((prr % 16) + 16) % 16, IYH_J.ditherSeed + 9)
     const colGain = 0.75 + 0.45 * iihyJHash(pc, 7, IYH_J.ditherSeed + 31)
-    const groundField = Math.max(0, (0.04 + Math.pow(ribA, 1.35) * (0.45 + 0.85 * noiseA) * 0.45 + Math.pow(ribB, 1.4) * (0.4 + 0.85 * noiseB) * 0.36) * grainT * colGain)
+    const groundField = Math.max(0, (0.04 + Math.pow(ribA, 1.35) * (0.45 + 0.85 * noiseA) * 0.45 + Math.pow(ribB, 1.4) * (0.4 + 0.85 * noiseB) * 0.36) * grainT * colGain) * (invMode ? 0.35 : 1)
     const bay = IYH_J_BAYER4[(pc & 3) + ((prr & 3) << 2)] / 16 // volume density (static)
     let a
     if (isLit) {
@@ -2726,6 +2731,9 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // DATA-DRIVEN HIGHLIGHT (owner): curves whose part is currently
       // transforming by data (head/jaw/hair/shoulders travel) glow up.
       if (partAct > 0) a = Math.min(1, a * (1 + 0.6 * partAct))
+      // ink=false: main contour carries the features — keep it readable
+      // above the damped shadow field (floor + slight boost, clamped).
+      if (invMode) a = Math.min(1, Math.max(a, 0.4) * 1.08)
     } else if (faceArr && fv > 0) {
       // FACE WHITENED (owner v4): inside the face ellipse there is NO ground
       // and NO volume tone at all — only the feature line bricks (isLit
@@ -2738,7 +2746,7 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // contour: near-center faint+clean, rim dense+bright — contours read
       // as separated bands and the face stays a clean void.
       const ring = dv < 36 ? 0 : dv < 88 ? 1 : dv < 148 ? 2 : dv < 205 ? 3 : 4
-      const ringAlpha = [0.12, 0.28, 0.4, 0.52, 0.64][ring]
+      const ringAlpha = [0.12, 0.28, 0.4, 0.52, 0.64][ring] * (invMode ? 0.5 : 1)
       const ringDens = [0.12, 0.35, 0.5, 0.65, 0.8][ring]
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
