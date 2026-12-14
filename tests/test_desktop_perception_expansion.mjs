@@ -80,6 +80,9 @@ ok(/percOn\s*&&\s*patterns\.length\s*>\s*0/.test(ep), 'per-pattern grid only whe
 // Strip source so any unintended strip edit is caught — update this hash
 // ONLY when the strip source is intentionally changed.
 const strip = src.slice(src.indexOf('function Strip'), src.indexOf('export default {'))
+  // Normalize CRLF->LF before hashing: the pin must be identical on
+  // Windows (CRLF checkout) and Linux (LF) CI legs (2026-12-14).
+  .replace(/\r\n/g, '\n')
 assert.ok(strip.length > 0, 'Strip region found')
 // Re-baselined at the Stage 4 measured-capacity / surface-composition
 // pass: the strip now measures width AND height, selects bottom/sidebar
@@ -136,7 +139,7 @@ assert.ok(strip.length > 0, 'Strip region found')
 // switcher now displays encoder_effective + worker state from
 // /settings + /engine-status instead of the persisted wish.
 // Intentional strip edit.
-const STRIP_SHA = 'c8964987f8b94670416b65e94f400cd8e460d5db45beb721ae504c5d7c9b85b6'
+const STRIP_SHA = '172c9f45f427899f0879987e2348ac29e6d181db983b33a65cde68fe6ddfaa4b'
 assert.equal(createHash('sha256').update(strip).digest('hex'), STRIP_SHA,
   '96px strip source byte-identical to the full-height-portrait baseline')
 ok(true, 'strip byte-identity snapshot pinned')
