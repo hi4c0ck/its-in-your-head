@@ -2267,10 +2267,12 @@ function iiyhJGlitchTint() {
 // normalized (deepest = 1). FACE CORE: radial falloff around the deepest
 // interior point (the medial center of the largest enclosed region — the
 // face) — grade = max(distGrade, radial^1.4 * 0.95).
-// INVERTED output (owner v3: "you inverted my idea — face must carry LESS
-// tone, exactly the opposite"): the returned byte is interior TONE grade =
-// 255 * (1 - grade): 0 at the face core (clean void), 255 at the rim just
-// inside the contour. Leak in a contour -> exterior (graceful void).
+// INVERTED output (owner v3/v4: face must carry LESS tone — the opposite
+// of v1/v2): returns {depth, face}. depth byte = interior TONE grade =
+// 255*(1-grade): 0 at the deepest core, 255 at the rim just inside the
+// contour; EXTERIOR cells also 0 (the separate face mask disambiguates:
+// face=1 cells are whitened outright in the draw, and non-face interior
+// ground is suppressed toward dv->0 via coreFade).
 function iihyJDepthField(covArr, cn, rn) {
   const thrCov = IYH_FACE_COV.thr
   const isLineCell = (idx) => covArr[idx] >= thrCov
@@ -2299,18 +2301,43 @@ function iihyJDepthField(covArr, cn, rn) {
     if (rr2 < rn - 1) visit(idx + cn)
   }
   const depth = new Uint8Array(cn * rn)
-  if (argmaxIdx < 0) return depth
-  const ac = argmaxIdx % cn, ar = (argmaxIdx / cn) | 0
-  const R = Math.max(8, maxD * 2.2)
+  const face = new Uint8Array(cn * rn)
+  if (argmaxIdx < 0) return { depth: depth, face: face }
+  // FACE CORE (owner v4): anchor = deepest interior point restricted to the
+  // upper 55% of the silhouette bbox (head/face, above the shoulders).
+  // Inside the face ellipse: whitened completely (face=1, depth=0) so the
+  // draw suppresses ground+volume there — features (line bricks) read on a
+  // clean void. Outside: tone rings by distance-to-contour (rim strongest).
+  let mnx = cn, mxx = -1, mny = rn, mxy = -1
   for (let idx = 0; idx < cn * rn; idx++) {
     if (distF[idx] <= 0) continue
     const cc = idx % cn, rr2 = (idx / cn) | 0
+    if (cc < mnx) mnx = cc
+    if (cc > mxx) mxx = cc
+    if (rr2 < mny) mny = rr2
+    if (rr2 > mxy) mxy = rr2
+  }
+  const yLim = mny + (mxy - mny) * 0.55
+  let bestD = -1, ac = argmaxIdx % cn, ar = (argmaxIdx / cn) | 0
+  for (let idx = 0; idx < cn * rn; idx++) {
+    if (distF[idx] <= 0) continue
+    const rr2 = (idx / cn) | 0
+    if (rr2 <= yLim && distF[idx] > bestD) { bestD = distF[idx]; ac = idx % cn; ar = rr2 }
+  }
+  const R = Math.max(8, bestD * 2.2)
+  const frx = Math.min(60, Math.max(14, (mxx - mnx) * 0.22))
+  const fry = Math.min(70, Math.max(16, (mxy - mny) * 0.2))
+  for (let idx = 0; idx < cn * rn; idx++) {
+    if (distF[idx] <= 0) continue
+    const cc = idx % cn, rr2 = (idx / cn) | 0
+    const ex = (cc - ac) / frx, ey = (rr2 - ar) / fry
+    if (ex * ex + ey * ey < 1) { face[idx] = 1; continue }
     const grade = Math.pow(distF[idx] / maxD, 0.7)
     const dc = Math.sqrt((cc - ac) * (cc - ac) + (rr2 - ar) * (rr2 - ar))
     const radial = dc < R ? Math.pow(1 - dc / R, 1.4) : 0
     depth[idx] = Math.min(255, Math.round(255 * (1 - Math.max(grade, radial * 0.95))))
   }
-  return depth
+  return { depth: depth, face: face }
 }
 function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
   return new Promise(function (resolve) {
@@ -2352,7 +2379,8 @@ function iiyhRasterizeTemplateCoverage(templateId, invert = false) {
             }
             out[r * cn + c] = Math.min(255, Math.round(m * 255 * gain))
           }
-          resolve({ cov: out, depth: iihyJDepthField(out, cn, rn) })
+          const df = iihyJDepthField(out, cn, rn)
+          resolve({ cov: out, depth: df.depth, face: df.face })
         } catch (e2) { resolve(null) }
       }
       img.onerror = function () { resolve(null) }
@@ -2419,6 +2447,7 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   cov = cov || IYH_FACE_COV_BYTES
   const covArr = (cov && cov.cov) ? cov.cov : cov
   const depthArr = (cov && cov.depth) ? cov.depth : null
+  const faceArr = (cov && cov.face) ? cov.face : null
   const cn = IYH_FACE_COV.cn, rn = IYH_FACE_COV.rn
   // LOD: L0 (pool 3) at full view; coarsen ONLY when a brick would fall below
   // ~2 px (the 48px compact instrument at DPR2). Capped at L3 (pool 6).
@@ -2448,19 +2477,20 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   // antiphase between the coarse FAR blocks (18 s) and the fine Bayer NEAR
   // (7 s). The parallax depth reads from the antiphase shimmer + the
   // volume layer below, never from motion.
+  // AURORA BG (owner v4, from pixel-aurora-playground): bricks stay FIXED;
+  // the light moves. Two noise fields counter-drift under a bounded sine
+  // pendulum (opposite signs = встречный параллакс), and two ribbon bands
+  // of light sweep the diagonal in OPPOSITE directions with a dim wake
+  // trailing each front (обратная оттяжка с затенением). Sharp, musical,
+  // and structurally smear-proof: features morph in place, nothing slides.
   const secs = frame / (IYH_BRICK_FPS || 12)
-  const brFar = 0.5 + 0.5 * Math.sin((secs / 18) * 6.2832)
-  const brNear = 0.5 + 0.5 * Math.sin((secs / 7) * 6.2832 + 2.1)
-  // FALLING-THROUGH drift (owner v3: "feel a whole universe falling away
-  // behind us"): ENDLESS integer cell offsets — FAR 1.4 cells/s, NEAR
-  // 3.1 cells/s (2.2x parallax ratio), diagonal. Safe forever because the
-  // field is a pure hash of the sampled integer coords (no texture to
-  // stretch, no wrap needed, arithmetic is exact int32) — the old design's
-  // failure was FRACTIONAL sampling of a sliding field, not motion itself.
-  const driftFarX = Math.floor(secs * (IYH_J.bgDriftFar ?? 0.7))
-  const driftFarY = Math.floor(secs * 0.25)
-  const driftNearX = Math.floor(secs * (IYH_J.bgDriftNear ?? 1.6))
-  const driftNearY = Math.floor(secs * 0.55)
+  const tsA = secs * 0.45
+  const dOffX = -Math.sin(tsA * 0.22 * 6.2832) * ((pn - 1) * 0.18)
+  const dOffY = Math.sin(tsA * 0.17 * 6.2832 + 1.1) * ((pm - 1) * 0.1)
+  const grainStep = Math.floor(secs / 0.62)
+  const sweepW = pn + pm * 0.4
+  const cBand1 = ((secs * pn * 0.32) % (sweepW * 1.4)) - sweepW * 0.2
+  const cBand2 = sweepW * 1.2 - ((secs * pn * 0.21 + sweepW * 0.7) % (sweepW * 1.4))
   // v0.1.26: the GLITCH burst is now FRICTION-DRIVEN — the periodic timer
   // (glitchEvery) is retired. The magenta rip fires ONLY inside the friction
   // window: one `gLen`-frame window after a PULSE friction-lane bubble landed
@@ -2514,13 +2544,14 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   const foldOff = IYH_J.foldOffset || 1
   const lineFoldThr = (IYH_J.lineFoldThr || 0.5) * 255
   for (let prr = 0; prr < pm; prr++) for (let pc = 0; pc < pn; pc++) {
-    let cvv = 0, dv = 0, found = false
+    let cvv = 0, dv = 0, fv = 0, found = false
     for (let yy = 0; yy < pool; yy++) for (let xx = 0; xx < pool; xx++) {
       const c0 = pc * pool + xx, r0 = prr * pool + yy
       if (c0 >= cn || r0 >= rn) continue
       const idx = r0 * cn + c0, v = covArr[idx]
       if (v > cvv) cvv = v
       if (depthArr && depthArr[idx] > dv) dv = depthArr[idx]
+      if (faceArr && faceArr[idx]) fv = 1
       found = true
     }
     if (!found) continue
@@ -2540,21 +2571,33 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
     }
     // proximity to the lines (0 = deep void, 1 = on/near a line or the shifted-left fold band)
     const lineProx = Math.min(1, Math.max(cvv, cvvL) / lineFoldThr)
-    // NEW BG ground field (2026-12-14): FAR = coarse 4x4-cell hash blocks,
-    // NEAR = fine Bayer-4 cells; static in space, thresholds breathe in
-    // antiphase (brFar 18 s / brNear 7 s, computed once per frame above).
-    const farH = iihyJHash((pc + driftFarX) >> 2, (prr + driftFarY) >> 2, IYH_J.ditherSeed + 7)
-    const bay = IYH_J_BAYER4[((pc + driftNearX) & 3) + (((prr + driftNearY) & 3) << 2)] / 16
-    const groundField = Math.max(0, farH * (0.35 + 0.3 * brFar) * 0.9 + bay * (0.35 + 0.3 * brNear) - 0.34)
-    // traveling sheen: a soft diagonal light band sweeping the ground
-    // (9 s period) — time made visible even between offset steps.
-    const sheen = 0.87 + 0.26 * (0.5 + 0.5 * Math.sin((pc * 0.9 - prr * 0.35) * 0.11 - secs * (6.2832 / 9)))
+    // AURORA ground (owner v4): counter-drifting value-noise + two light
+    // ribbons sweeping the diagonal in opposite directions, each with a
+    // dim wake trailing its front (обратная оттяжка с затенением).
+    const diag = pc - prr * 0.4
+    const noiseFar = iihyJNoise(pc + dOffX, prr + dOffY, IYH_J.ditherSeed, 5)
+    const noiseNear = iihyJNoise(pc - dOffX * 0.7, prr - dOffY * 0.7, IYH_J.ditherSeed + 40, 3)
+    const grainT = 0.78 + 0.22 * iihyJHash(((pc + grainStep) % 32 + 32) % 32, ((prr % 16) + 16) % 16, IYH_J.ditherSeed + 9)
+    const band1 = Math.max(0, 1 - Math.abs(diag - cBand1) / (pn * 0.16))
+    const band2 = Math.max(0, 1 - Math.abs(diag - cBand2) / (pn * 0.2))
+    const ribbon = Math.pow(band1, 1.35) * 0.62 + Math.pow(band2, 1.4) * 0.5
+    const wake1 = diag < cBand1 ? Math.exp(-(cBand1 - diag) / (pn * 0.16)) : 0
+    const wake2 = diag > cBand2 ? Math.exp(-(diag - cBand2) / (pn * 0.2)) : 0
+    const shade = 1 - 0.45 * Math.max(wake1, wake2)
+    const noiseMix = 0.42 * noiseFar + 0.58 * noiseNear
+    const groundField = Math.max(0, (0.055 + ribbon * (0.4 + 0.85 * noiseMix)) * grainT) * shade
+    const bay = IYH_J_BAYER4[(pc & 3) + ((prr & 3) << 2)] / 16 // volume density (static)
     let a
     if (isLit) {
       // the FACE line: the coverage (vc in [0,1]) QUANTIZED to the nearest 0.07 STEP (the owner's
       // "clamp to the nearest %0.07 step", NOT a median/average fill). Main lines (vc>=accentConf)
       // -> ~1.0; the rest -> the nearest 7% step.
       a = iihyJStep7(vc)
+    } else if (faceArr && fv > 0) {
+      // FACE WHITENED (owner v4): inside the face ellipse there is NO ground
+      // and NO volume tone at all — only the feature line bricks (isLit
+      // above) render, so eyes/brows/mouth read on a clean void.
+      a = 0
     } else if (depthArr && dv > 0) {
       // VOLUME RINGS, INVERTED (owner v3: face carries LESS tone — the
       // opposite of v1/v2): depth byte = interior TONE grade (0 at the face
@@ -2567,11 +2610,13 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
       if (ring > 0 && bay < ringDens) {
-        a = iihyJStep7(ringAlpha) * (0.55 + 0.45 * vig) * (1 - lineProx * 0.4) * (0.9 + 0.2 * sheen)
+        a = iihyJStep7(ringAlpha) * (0.55 + 0.45 * vig) * (1 - lineProx * 0.4)
       } else {
-        // interior ground is SUPPRESSED toward the face core (dv->0 dims it
-        // to 35%) — the face reads clean against its own rim tone.
-        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * sheen * (0.18 + 0.82 * (dv / 255))
+        // FACE WHITENING (owner v4: maximally clean center): interior ground
+        // fades to ~5% at the core (dv->1) and only recovers toward the rim
+        // (dv->255) — features read on a clean face, hair/body carry tone.
+        const coreFade = Math.min(1, dv / 110)
+        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * (0.05 + 0.95 * coreFade * coreFade)
       }
     } else {
       // the GROUND dither (NEW BG 2026-12-14): static ordered-dither field
@@ -2580,7 +2625,7 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // QUANTIZED to the 0.07 STEP, FOLDED at the lines, then VIGNETTED.
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
-      a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * sheen
+      a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig
     }
     // NaN fail-safe (v44): `a <= 0.004` is FALSE for NaN, so a corrupted upstream value would draw
     // the brick at the PREVIOUS alpha (ctx.globalAlpha=NaN is silently ignored). Non-finite or

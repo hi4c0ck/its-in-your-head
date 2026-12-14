@@ -228,3 +228,27 @@ face must carry LESS tone, exactly the opposite". v3:
   0 at face core, 255 at rim; rings on tone (rim dense+bright, center
   faint), interior ground suppressed toward the core (35%). Bench:
   depth center tone 0 vs rim 183; center mean alpha 0.13 vs rim 0.65.
+
+Owner v4 (with pixel-aurora-playground attached): "start over" — BG must
+be a SHARP oncoming counter-parallax (two layers at different speeds +
+reverse pullback with shading, not a plain flow); face center maximally
+whitened (least effects, features readable), outer parts (hair/body)
+noisier for volume. Note: an aurora attempt from the interrupted turn was
+found uncommitted in the tree; merged with the face-ellipse fix into one
+coherent v4 (previous depth encoding 1..255 superseded).
+- BG = owner's aurora adapted to the pooled grid: bricks STATIC; two
+  value-noise subfields counter-drift under one bounded pendulum
+  (dOffX/dOffY, opposite signs/shear = встречный параллакс), two ribbon
+  bands sweep the diagonal in OPPOSITE directions each with a dim wake
+  trailing its front (обратная оттяжка: shade *= 1-0.45*wake), grain tile
+  steps every 0.62 s, faint base field 0.055 so voids never go empty.
+  Motion is light rolling between fixed cells (step7) — nothing slides,
+  nothing smears. Pendulum pace tsA = secs*0.45 (sharper than the
+  example's 0.28 default).
+- FACE WHITENING: iihyJDepthField now also returns a face mask — ellipse
+  around the deepest interior point of the UPPER 55% of the silhouette
+  bbox (head/face above shoulders). Inside: NO ground, NO volume — only
+  feature line bricks render. Outside contour interior: inverted tone
+  rings + coreFade ground suppression toward the core. Bench: face
+  center 0 rects (was alpha 0.13 mean), rim tone 183 retained; suites
+  green; rects stable ~5.3k across frames 0..120000, all finite.
