@@ -268,3 +268,28 @@ coherent v4 (previous depth encoding 1..255 superseded).
   rings + coreFade ground suppression toward the core. Bench: face
   center 0 rects (was alpha 0.13 mean), rim tone 183 retained; suites
   green; rects stable ~5.3k across frames 0..120000, all finite.
+
+Owner v5 (e468f37): diagonal sweep read as aggressive VERTICAL stripes —
+back to the file's HORIZONTAL aurora ribbons; face zone bug: ellipse cut
+brow ends/mouth corners and the deepest-point anchor jumped to pockets
+between strokes. Feature zone from interior line components never
+touching exterior (= eyes/brows/nose/mouth), superellipse, interior-only.
+
+Owner v6 (b2dabca): (1) iihyJNoise Math.floor — `x|0` truncation sampled
+wrong cells at negative coords (left-edge first-blocks overlap/clamp
+artifact under dOffX<0). (2) Aurora ribbon bases MIGRATE over full height
+(travel +-42% pm, antiphase) at lowered gains + per-column gain
+(heterogeneous, Matrix-like). (3) Face zone = feature-stroke bbox ALONE
+(template head/jaw boxes whitened hair too; outer parts keep tone).
+
+Data-highlight (50d7bb4): partGrid from template part regions
+(head/jaw/shoulders/hair_mass) at rasterize; per-poll activity from
+engine partTransforms magnitude (normalized /6, smoothed 0.08/frame);
+lit bricks of active parts glow up to +60% alpha. Bench on/off
+0.214 vs 0.198 mean alpha.
+
+Ink=false shadow (455cb91): inverted graphite moves the dark ink to
+primary lines (eyes/mouth/brows live in the main contour there). Aurora
+ground x0.35 + volume rings x0.5 (still migrating = animated shadow,
+never removed); lit contour bricks get visibility floor 0.4 x1.08 so
+features survive above the damped field.
