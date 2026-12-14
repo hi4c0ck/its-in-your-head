@@ -2457,10 +2457,10 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
   // field is a pure hash of the sampled integer coords (no texture to
   // stretch, no wrap needed, arithmetic is exact int32) — the old design's
   // failure was FRACTIONAL sampling of a sliding field, not motion itself.
-  const driftFarX = Math.floor(secs * (IYH_J.bgDriftFar ?? 1.4))
-  const driftFarY = Math.floor(secs * 0.5)
-  const driftNearX = Math.floor(secs * (IYH_J.bgDriftNear ?? 3.1))
-  const driftNearY = Math.floor(secs * 1.1)
+  const driftFarX = Math.floor(secs * (IYH_J.bgDriftFar ?? 0.7))
+  const driftFarY = Math.floor(secs * 0.25)
+  const driftNearX = Math.floor(secs * (IYH_J.bgDriftNear ?? 1.6))
+  const driftNearY = Math.floor(secs * 0.55)
   // v0.1.26: the GLITCH burst is now FRICTION-DRIVEN — the periodic timer
   // (glitchEvery) is retired. The magenta rip fires ONLY inside the friction
   // window: one `gLen`-frame window after a PULSE friction-lane bubble landed
@@ -2545,10 +2545,10 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
     // antiphase (brFar 18 s / brNear 7 s, computed once per frame above).
     const farH = iihyJHash((pc + driftFarX) >> 2, (prr + driftFarY) >> 2, IYH_J.ditherSeed + 7)
     const bay = IYH_J_BAYER4[((pc + driftNearX) & 3) + (((prr + driftNearY) & 3) << 2)] / 16
-    const groundField = Math.max(0, farH * (0.35 + 0.3 * brFar) * 0.9 + bay * (0.35 + 0.3 * brNear) - 0.22)
+    const groundField = Math.max(0, farH * (0.35 + 0.3 * brFar) * 0.9 + bay * (0.35 + 0.3 * brNear) - 0.34)
     // traveling sheen: a soft diagonal light band sweeping the ground
     // (9 s period) — time made visible even between offset steps.
-    const sheen = 0.75 + 0.5 * (0.5 + 0.5 * Math.sin((pc * 0.9 - prr * 0.35) * 0.11 - secs * (6.2832 / 9)))
+    const sheen = 0.87 + 0.26 * (0.5 + 0.5 * Math.sin((pc * 0.9 - prr * 0.35) * 0.11 - secs * (6.2832 / 9)))
     let a
     if (isLit) {
       // the FACE line: the coverage (vc in [0,1]) QUANTIZED to the nearest 0.07 STEP (the owner's
@@ -2562,8 +2562,8 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       // contour: near-center faint+clean, rim dense+bright — contours read
       // as separated bands and the face stays a clean void.
       const ring = dv < 36 ? 0 : dv < 88 ? 1 : dv < 148 ? 2 : dv < 205 ? 3 : 4
-      const ringAlpha = [0.15, 0.35, 0.5, 0.68, 0.8][ring]
-      const ringDens = [0.15, 0.5, 0.7, 0.85, 0.95][ring]
+      const ringAlpha = [0.1, 0.22, 0.34, 0.46, 0.58][ring]
+      const ringDens = [0.1, 0.3, 0.45, 0.6, 0.75][ring]
       const vdx = pc - vigCx, vdy = prr - vigCy
       const vig = 1 - Math.pow(Math.sqrt(vdx * vdx + vdy * vdy) / vigMax, 2)
       if (ring > 0 && bay < ringDens) {
@@ -2571,7 +2571,7 @@ function iiyhBrickCanvasDraw(ctx, W, H, frame, seed, cov, focusShift = false) {
       } else {
         // interior ground is SUPPRESSED toward the face core (dv->0 dims it
         // to 35%) — the face reads clean against its own rim tone.
-        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * sheen * (0.35 + 0.65 * (dv / 255))
+        a = iihyJStep7(groundField) * (IYH_J.groundAmp || 1) * (1 - lineProx) * vig * sheen * (0.18 + 0.82 * (dv / 255))
       }
     } else {
       // the GROUND dither (NEW BG 2026-12-14): static ordered-dither field
