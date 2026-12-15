@@ -52,10 +52,15 @@ _UPSET_WINDOW_NORM = sum(UPSET_DECAY ** i for i in range(UPSET_WINDOW))
 UPSET_LANE_TIER = 0.30        # D4: the friction-lane user entry appears
 UPSET_GLITCH_TIER = 0.65     # D4: the sustained portrait glitch is active
 UPSET_UPSET_SCORE_MIN = 0.30  # a turn whose s >= this counts as an
-UPSET_IMMEDIACY_THRESHOLD = 0.50  # 2026-12-15: lowered from 0.55 — the
-    # multilingual MiniLM maps Russian expletive anger ("хуйня", "блядь")
-    # to ~0.53 cosine against English "what the f*ck" anchors; 0.55
-    # missed the user's live frustration episode (observed 0.5336).
+UPSET_IMMEDIACY_THRESHOLD = 0.40  # 2026-12-15: 0.40 is already a
+    # friction-grade signal in the multilingual anchor space (live
+    # observation: "а почему не сработало?" = 0.51, user's Russian
+    # expletive anger = 0.53–0.58, calm "ok спасибо" = 0.19).
+    # The accumulation model needs 3–6 signals to build a lane value
+    # to the readiness gate, so individual per-capsule intensity is
+    # intentionally low-threshold — a single 0.40 contributes a small
+    # gate slice; repeated friction compounds. 0.80+ is emergency,
+    # 0.60–0.80 is close-to-explode.
                               # "upset-narrating" turn (support fact)
 
 # --- D6: the slow mood ------------------------------------------------------ #
