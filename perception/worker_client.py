@@ -44,8 +44,16 @@ logger = logging.getLogger(__name__)
 # process then reap each other's workers ("owner superseded" at every
 # startup). Register this module object under every known alias so any
 # import path returns the same singleton.
-for _alias in ("perception.worker_client", "worker_client"):
-    sys.modules.setdefault(_alias, sys.modules[__name__])
+#
+# Guard with ``.get()``: during ``importlib`` ``exec_module`` the
+# module is not yet in ``sys.modules`` (registration happens after the
+# module body runs), so ``sys.modules[__name__]`` would raise
+# ``KeyError``. When the guard skips, layer 2 (delegation in
+# ``get_shared_client`` below) still prevents the split-brain.
+_mod_self = sys.modules.get(__name__)
+if _mod_self is not None:
+    for _alias in ("perception.worker_client", "worker_client"):
+        sys.modules.setdefault(_alias, _mod_self)
 
 try:  # guarded: never raise out of the import
     import pm  # type: ignore
