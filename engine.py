@@ -372,7 +372,9 @@ class Engine:
                                        "tool_name": str(tool),
                                        "backend": cap.get("backend"),
                                        "model_version":
-                                           cap.get("model_version")})
+                                           cap.get("model_version"),
+                                       "relevance_vector": cap.get(
+                                           "relevance_vector")})
                 if self._goal_vector is None and \
                         state.get("goal_vector") is not None:
                     self._goal_vector = list(state["goal_vector"])
@@ -513,7 +515,9 @@ class Engine:
                                    "ts": cap.get("ts"),
                                    "tool_name": str(tool),
                                    "backend": cap.get("backend"),
-                                   "model_version": cap.get("model_version")})
+                                   "model_version": cap.get("model_version"),
+                                   "relevance_vector": cap.get(
+                                       "relevance_vector")})
             gt = state.get("goal_ts")
             if state.get("goal_vector") is not None and \
                     (self._goal_ts is None or gt is None or gt >= self._goal_ts):
