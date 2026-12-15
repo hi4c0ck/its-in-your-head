@@ -62,7 +62,10 @@ PULSE_VALUE_HALF_LIFE_S = 3600
 # Kept for the legacy saturation shape / call sites that still read a count
 # half-life (n=3 -> 0.31, n=6 -> 0.53 at 8). The time-decay above supersedes
 # it for the display value; this stays as the count-scale reference.
-PULSE_ACCUM_HALF_LIFE = 8
+PULSE_ACCUM_HALF_LIFE = 4  # 2026-12-15: lowered from 8 — with the
+    # linear gate and friction threshold 0.40, the old value of 8
+    # required ~50 mild-friction events to cross the 0.40 lane gate.
+    # 4 compresses: 0.40→15, 0.53→8, 0.80→3 events.
 
 # P2 balancer: a thin evidence bank must not reach "strong" via recency volume.
 # The objective-friction bank is a thin, SYSTEM-DETECTED signal (~1-2 samples),
@@ -120,19 +123,19 @@ def _required(prototypes, attr: str, legacy: int) -> int:
 
 
 def _channel_gate(sim: float | None, threshold: float) -> float:
-    """Channel gate in {0.0, 1.0} (2026-12-15: step function).
+    """Continuous channel gate in [0, 1].
 
-    Any capsule whose similarity crosses the threshold contributes a
-    full gate slice; below it contributes nothing. The earlier linear
-    gate ``(sim - thr) / (1 - thr)`` made mild frustration (sim just
-    above threshold) require 50 events while strong frustration needed
-    only 5 — counterintuitive for detection: the weaker signal was the
-    harder one to register. Step gate: intensity no longer scales the
-    count, only the FACT that it crossed the threshold does.
+    0 at/below the lane threshold, rising linearly to 1 at similarity 1.
+    (2026-12-15: reverted from step gate — the step made sim=0.40
+    (minimum of the friction zone) contribute a full gate slice,
+    giving medium lane load at the zone floor. Linear preserves the
+    correct direction: mild anger = more events, extreme anger = fewer,
+    just with PULSE_ACCUM_HALF_LIFE=4 compressing the numbers.)
     """
     if sim is None:
         return 0.0
-    return 1.0 if float(sim) >= float(threshold) else 0.0
+    headroom = max(1e-6, 1.0 - float(threshold))
+    return max(0.0, min(1.0, (float(sim) - float(threshold)) / headroom))
 
 
 def _lane_weights(capsules, bank, threshold: float,
