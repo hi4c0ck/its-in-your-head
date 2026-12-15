@@ -1400,7 +1400,7 @@ class Engine:
                 # threshold) credits the PREVIOUS turn's tools with USER
                 # friction in the prompt domain — same vector/guardrail
                 # as rupture; banks persist at batch end.
-                if _score >= 0.55 and self._last_turn_tools:
+                if _score >= _pulse_upset.UPSET_IMMEDIACY_THRESHOLD and self._last_turn_tools:
                     _vec = self._lookup_prompt_vector(
                         self._last_tool_turn_id)
                     if _vec:
