@@ -84,6 +84,18 @@ PULSE_OBJ_HINT_CAP = 0.30
 # bounded, so mild signals read small and extreme signals fill the row.
 PULSE_BUBBLE_MAX = 12
 PULSE_BUBBLE_EXP = 1.6
+# A lone strong signal (a single high capsule) tops out here; the top tier
+# (SINGLE_CAP+1 .. MAX) is reserved for a SUSTAINED channel -- many recent
+# capsules at or above the high bar. This keeps 8-12 bubbles hard to reach
+# unless the channel is genuinely being cranked, not spiked.
+PULSE_SINGLE_CAP = 7
+# Sustained high capsules needed to fully unlock the top tier (n_high-1 >=
+# TOP_NEED reaches MAX; fewer opens it proportionally). ~4 sustained hits
+# matches the old exponential model's difficulty of reaching the top.
+PULSE_TOP_NEED = 4
+# Fraction of the (1 - threshold) headroom above the threshold that marks
+# the "high bar" a capsule must clear to count as sustained evidence.
+PULSE_HIGH_BAR_FRAC = 0.5
 
 
 def _score_to_bubbles(score: float | None, threshold: float) -> float:
@@ -101,9 +113,46 @@ def _score_to_bubbles(score: float | None, threshold: float) -> float:
     return 1.0 + (PULSE_BUBBLE_MAX - 1.0) * gate ** PULSE_BUBBLE_EXP
 
 
-def _score_to_value(score: float | None, threshold: float) -> float:
-    """Bubble count normalised to a 0..1 lane value (value * 12 = bubbles)."""
-    return round(_score_to_bubbles(score, threshold) / PULSE_BUBBLE_MAX, 4)
+def _capsule_sims(capsules, bank) -> list:
+    """Per-capsule strongest similarity against ``bank`` (one per capsule
+    that has a vector). Empty when either side is empty (honest absence)."""
+    if not bank or not capsules:
+        return []
+    sims = []
+    for capsule in capsules:
+        vector = None
+        if isinstance(capsule, dict):
+            vector = capsule.get("relevance_vector") or capsule.get("vector")
+        if not vector:
+            continue
+        sim = strongest_similarity(vector, bank)
+        if sim is not None:
+            sims.append(max(0.0, sim))
+    return sims
+
+
+def _channel_value(sims: list, threshold: float) -> float:
+    """Lane value (0..1) from the per-capsule similarity list.
+
+    Low-mid bubbles follow the PEAK (a single signal responds quickly,
+    holding the fitted anchors: thr-crossed -> 1, 0.50 -> ~1.6,
+    0.65 -> ~3.7). The top tier above PULSE_SINGLE_CAP only opens as the
+    SUSTAINED high-bar count grows: a lone strong capsule caps the value at
+    PULSE_SINGLE_CAP bubbles, and each further high capsule (up to
+    PULSE_TOP_NEED) raises the ceiling toward the maximum. So 8-12 bubbles
+    need the channel genuinely cranked, not a one-off spike.
+    """
+    if not sims:
+        return 0.0
+    peak = max(sims)
+    if peak < threshold:
+        return 0.0
+    base = _score_to_bubbles(peak, threshold)
+    high_bar = float(threshold) + PULSE_HIGH_BAR_FRAC * (1.0 - float(threshold))
+    n_high = sum(1 for s in sims if s >= high_bar)
+    open_frac = min(1.0, max(0.0, n_high - 1) / PULSE_TOP_NEED)
+    top_cap = PULSE_SINGLE_CAP + (PULSE_BUBBLE_MAX - PULSE_SINGLE_CAP) * open_frac
+    return round(min(base, top_cap) / PULSE_BUBBLE_MAX, 4)
 
 
 
@@ -219,28 +268,6 @@ def _lane_accumulation(capsules, bank, threshold: float, half_life: int,
         return 0.0
     return round(min(1.0, 1.0 - math.exp(
         -weighted / max(1.0, float(half_life)))), 4)
-
-
-def _capsule_strongest(capsules, bank) -> float:
-    """Strongest similarity of ANY capsule (relevance or operation vector)
-    against ``bank`` — the signal strength the perceptual curve consumes.
-
-    Returns 0.0 when either side is empty (honest absence), so the curve
-    reads 0 bubbles rather than fabricating a value.
-    """
-    if not bank or not capsules:
-        return 0.0
-    best = 0.0
-    for capsule in capsules:
-        vector = None
-        if isinstance(capsule, dict):
-            vector = capsule.get("relevance_vector") or capsule.get("vector")
-        if not vector:
-            continue
-        sim = strongest_similarity(vector, bank)
-        if sim is not None and sim > best:
-            best = sim
-    return best
 
 # -- v8 vector-space compatibility gate (single authoritative path) ---- #
 # Two embedding spaces never compare: a goal vector from encoder A
@@ -673,17 +700,17 @@ def build_lanes(registry, prototypes, session_state=None,
         # score) has NOT measured 0.00 — it has no reading at all. Rendering
         # that as 0.00 in the pane is a fabricated value. Keep None so the
         # tooltip says "no evidence" and the rank sinks below measured cells.
-        # 2026-12-15: values are the perceptual curve of the signal strength
-        # (strongest capsule-vs-bank similarity), not a slow exponential
-        # accumulation. Good and user-friction now each read their own
-        # channel through the same curve (good = inverted logic: higher
+        # 2026-12-15: values are the perceptual channel curve of the
+        # per-capsule similarities (peak drives the low-mid; the sustained
+        # high-bar count gates the top tier 8-12). Good and user-friction
+        # each read their own channel; good = inverted logic (higher
         # similarity = more progress bubbles). Honest absence preserved:
         # None when the tool has no bank or no capsules to score.
-        good_value = (_score_to_value(
-            _capsule_strongest(capsules, good_scored), thr["good"])
+        good_value = (_channel_value(
+            _capsule_sims(capsules, good_scored), thr["good"])
             if (good_scored and capsules) else None)
-        user_hint = (_score_to_value(
-            _capsule_strongest(capsules, user_scored), thr["friction"])
+        user_hint = (_channel_value(
+            _capsule_sims(capsules, user_scored), thr["friction"])
             if (user_scored and capsules) else None)
         good.append({
             "tool_id": tid, "tool_name": tool, "rank": 0,
@@ -721,8 +748,8 @@ def build_lanes(registry, prototypes, session_state=None,
         # perceptual curve as the user channel, but capped at
         # PULSE_OBJ_HINT_CAP (3.6 bubbles) so a thin system-detected signal
         # can never out-read real user anger.
-        obj_acc = _score_to_value(
-            _capsule_strongest(capsules, obj_scored), thr["friction"])
+        obj_acc = _channel_value(
+            _capsule_sims(capsules, obj_scored), thr["friction"])
         obj_hint = (round(min(obj_acc, PULSE_OBJ_HINT_CAP), 4)
                     if (obj_scored and capsules) else None)
         friction_value = user_hint

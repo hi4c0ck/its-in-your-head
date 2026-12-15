@@ -211,78 +211,81 @@ def test_friction_user_objective_parts_independent():
 
 
 def test_good_friction_value_is_perceptual_curve():
-    """2026-12-15: the semantic value is the perceptual curve of the PEAK
-    similarity (strongest capsule-vs-bank), not a slow exponential
-    accumulation. Same shape for GOOD (inverted logic: higher similarity =
-    more progress bubbles) and user-FRICTION. `similarity` is preserved."""
+    """2026-12-15: value = the perceptual channel curve. Low-mid bubbles
+    follow the PEAK (a single signal responds quickly: thr-crossed -> 1,
+    0.50 -> ~1.6, 0.65 -> ~3.7). The top tier 8-12 is gated by the SUSTAINED
+    high-bar capsule count, so a lone strong signal caps at PULSE_SINGLE_CAP
+    and 8-12 need the channel genuinely cranked. Good and user-friction each
+    read their own channel (good = inverted logic)."""
     reg = _FakeRegistry([_row("browser", 7)])
-    from pulse.matrix import _score_to_value
+    from pulse.matrix import _channel_value
     protos = _FakeProtos({
         "browser": {"good": [[1.0, 0.0]] * 3, "friction": [[0.0, 1.0]] * 3,
                     "objective_friction": []},
     })
     now = 1_000_000.0
 
-    # 3 calls matching the good bank (peak cos 1.0): value = curve at 1.0.
-    good_caps = [{"vector": [1.0, 0.0], "ts": now} for _ in range(3)]
-    lanes = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
-                        capsules_by_tool={"browser": good_caps}, now=now)
-    good = next(e for e in lanes["good"] if e["tool_name"] == "browser")
-    assert good["value"] == _score_to_value(1.0, 0.6)   # full good curve
-    assert good["similarity"] == 1.0                    # preserved sub-field
-    # The value is the PEAK similarity, so count and age do not move it
-    # (the capsule window bounds recency elsewhere).
-    more = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
-                       capsules_by_tool={
-                           "browser": [{"vector": [1.0, 0.0], "ts": now}
-                                       for _ in range(12)]},
+    # ONE call matching the good bank (peak cos 1.0, only 1 high capsule):
+    # the top tier is NOT open, so it caps below the maximum.
+    one = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
+                      capsules_by_tool={"browser": [
+                          {"vector": [1.0, 0.0], "ts": now}]}, now=now)
+    g1 = next(e for e in one["good"] if e["tool_name"] == "browser")
+    assert g1["value"] == _channel_value([1.0], 0.6)
+    # SUSTAINED (5 matching calls) opens the top tier to the maximum.
+    five = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
+                       capsules_by_tool={"browser": [
+                           {"vector": [1.0, 0.0], "ts": now} for _ in range(5)]},
                        now=now)
-    assert more["good"][0]["value"] == good["value"]
+    g5 = next(e for e in five["good"] if e["tool_name"] == "browser")
+    assert g5["value"] == _channel_value([1.0] * 5, 0.6) == 1.0
+    assert g5["value"] > g1["value"]                # sustained beats a spike
+    assert g5["similarity"] == 1.0                  # preserved sub-field
 
     # Quality gate: no labeled good bank -> no reading at all (None).
     empty = build_lanes(
         reg, _FakeProtos({"browser": {"good": [], "friction": [],
                                       "objective_friction": []}}),
         goal_vector=[1.0, 0.0],
-        capsules_by_tool={"browser": good_caps}, now=now)
+        capsules_by_tool={"browser": [{"vector": [1.0, 0.0], "ts": now}]},
+        now=now)
     assert empty["good"][0]["value"] is None
 
-    # Non-similar calls (cos 0.0 vs the good bank, below the 0.6 threshold)
-    # read 0.0 for GOOD ...
+    # Non-similar calls read 0.0 for GOOD (sim 0.0 < 0.6) ...
     dissim = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                          capsules_by_tool={
                              "browser": [{"vector": [0.0, 1.0], "ts": now}
-                                         for _ in range(3)]},
+                                         for _ in range(5)]},
                          now=now)
     assert dissim["good"][0]["value"] == 0.0
     # ... but the SAME calls match the friction bank, so FRICTION reads the
-    # full curve (peak cos 1.0 against the friction bank, thr 0.40).
-    assert dissim["friction"][0]["value"] == _score_to_value(1.0, 0.4)
+    # sustained curve (thr 0.40).
     fr = dissim["friction"][0]
+    assert fr["value"] == _channel_value([1.0] * 5, 0.4)
     assert fr["similarity"] is not None  # objective/user sim sub-field kept
 
 
 def test_value_decoupled_from_confidence():
-    """P2: value (the time-decayed accumulation) and confidence (the bank's
-    support) are DECOUPLED. A thin bank still yields the full accumulation
-    value; the confidence is a separate `support` field, never multiplied
-    into the value. The value decays on its own as capsules age (the DATA's
-    decay clock -- the capsules' ts against the request's now -- NOT a
-    per-tool stateful clock)."""
+    """P2: value (the channel curve) and confidence (the bank's support) are
+    DECOUPLED. A thin bank still yields the full channel value; the
+    confidence is a separate `support` field, never multiplied into the
+    value. The value no longer carries a recency clock (2026-12-15: the
+    curve is time-decay-free); it is a function of the recent evidence only."""
     reg = _FakeRegistry([_row("browser", 7)])
-    from pulse.matrix import _score_to_value
+    from pulse.matrix import _channel_value
 
     now = 1_000_000.0
 
-    # Thin GOOD bank (1 sample -> confidence 1/3) + 8 matching capsules: the
-    # value is the FULL curve at peak similarity (1.0), NOT capped by the
-    # thin confidence -- value != confidence.
+    # Thin GOOD bank (1 sample -> confidence 1/3) + 8 matching capsules:
+    # the value is the FULL channel at peak similarity (sustained, 1.0),
+    # NOT capped by the thin confidence -- value != confidence.
     thin = _FakeProtos({"browser": {"good": [[1.0, 0.0]], "friction": [],
                                     "objective_friction": []}})
     fresh = [{"vector": [1.0, 0.0], "ts": now} for _ in range(8)]
     g = build_lanes(reg, thin, goal_vector=[1.0, 0.0],
                     capsules_by_tool={"browser": fresh}, now=now)["good"][0]
-    assert abs(g["value"] - _score_to_value(1.0, 0.6)) < 1e-3  # full curve
+    assert abs(g["value"] - _channel_value([1.0] * 8, 0.6)) < 1e-3  # full
+    assert g["value"] == 1.0                       # 8 sustained high capsules
     assert g["level"] == "strong"
     assert g["support"]["count"] == 1
     assert abs(g["support"]["ratio"] - 1.0 / 3.0) < 1e-3  # confidence, separate
@@ -310,51 +313,63 @@ def test_value_decoupled_from_confidence():
 
 
 def test_good_friction_values_are_continuous_no_jumps():
-    """ENGINE regression: the lane value must move smoothly with evidence.
+    """P1 regression, re-framed for the 2026-12-15 channel curve.
 
-    The old hard-gated MEAN jumped a full capsule the moment similarity
-    crossed the threshold. The smooth saturating accumulation must change in
-    bounded increments as similarity or age changes continuously.
-    """
+    The low-mid (peak-driven) is SMOOTH: holding the sustained high-bar
+    count constant, the value moves in bounded increments as similarity
+    rises continuously. The TOP tier (8-12) is gated by the SUSTAINED count
+    of high capsules, so it steps discretely when one more capsule crosses
+    the high bar -- that step is intended (discrete evidence), not a
+    hard-gate jump. The value no longer carries a recency clock."""
     reg = _FakeRegistry([_row("browser", 7)])
     protos = _FakeProtos({
         "browser": {"good": [[1.0, 0.0]] * 3, "friction": [],
                     "objective_friction": []}})
     now = 1_000_000.0
 
-    def value(sim, age):
-        caps = [{"vector": [1.0, 0.0], "ts": now},
-                {"vector": [1.0, 0.0], "ts": now},
-                {"vector": [sim, max(0.0, 1.0 - sim)], "ts": now - age}]
+    def value_single(sim):
+        # One capsule at `sim` (nothing else): sustained count stays at 0,
+        # so the value is the pure PEAK curve, smooth in similarity.
+        caps = [{"vector": [sim, max(0.0, 1.0 - sim)], "ts": now}]
         lanes = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                             capsules_by_tool={"browser": caps}, now=now)
-        return next(e for e in lanes["good"] if e["tool_name"] == "browser")["value"]
+        return next(e for e in lanes["good"]
+                    if e["tool_name"] == "browser")["value"]
 
-    # Similarity sweep 0.61 -> 1.0 (just above the 0.6 gate to full match).
-    sims = [0.61 + i * 0.05 for i in range(9)]
-    vals = [value(s, 0.0) for s in sims]
-    assert all(b >= a for a, b in zip(vals, vals[1:])), vals  # monotone
-    assert max(b - a for a, b in zip(vals, vals[1:])) < 0.05, vals  # bounded
+    # Smooth low-mid sweep 0.61 -> 0.75 (stays under the 0.80 high bar for
+    # thr 0.60, so no sustained step intervenes): monotone, and the moves are
+    # the curve's own slope -- bounded far below a full-capsule cliff.
+    sims = [0.61 + i * 0.03 for i in range(5)]
+    vals = [value_single(s) for s in sims]
+    assert all(b >= a for a, b in zip(vals, vals[1:])), vals
+    assert max(b - a for a, b in zip(vals, vals[1:])) < 0.12, vals
 
-    # Age sweep 0 -> 2 half-lives in 15 steps: smooth decay, no step jump.
-    from pulse.matrix import PULSE_VALUE_HALF_LIFE_S
-    ages = [i * 2.0 * PULSE_VALUE_HALF_LIFE_S / 15 for i in range(16)]
-    aged = [value(1.0, a) for a in ages]
-    assert all(b <= a for a, b in zip(aged, aged[1:])), aged
-    assert max(a - b for a, b in zip(aged, aged[1:])) < 0.05, aged
+    # Top-tier gating: a lone strong capsule caps below the max ...
+    lone = value_single(1.0)
+    assert lone < 1.0                       # single spike cannot reach full
+    # ... and sustained high capsules open it to the maximum.
+    sustained = build_lanes(
+        reg, protos, goal_vector=[1.0, 0.0],
+        capsules_by_tool={"browser": [{"vector": [1.0, 0.0], "ts": now}
+                                       for _ in range(5)]},
+        now=now)
+    full = next(e for e in sustained["good"]
+                if e["tool_name"] == "browser")["value"]
+    assert full == 1.0
+    assert full > lone
 
 
 def test_good_and_friction_read_independent_curves():
     """2026-12-15: good and user-friction are INDEPENDENT channels, each the
-    perceptual curve of its OWN peak similarity. A tool matching both banks
-    reads full in BOTH lanes (the old shared-evidence budget that capped
-    their sum is retired)."""
+    perceptual curve of its own recent similarities. A tool matching both
+    banks (sustained) reads full in BOTH lanes (the old shared-evidence
+    budget that capped their sum is retired)."""
     reg = _FakeRegistry([_row("browser", 7)])
-    from pulse.matrix import _score_to_value
+    from pulse.matrix import _channel_value
     now = 1_000_000.0
 
-    # Same vector in both banks: peak similarity drives both lanes full,
-    # independently -- their sum may exceed 1.0.
+    # Same vector in both banks (8 sustained capsules): the value drives
+    # both lanes full, independently -- their sum may exceed 1.0.
     both = _FakeProtos({
         "browser": {"good": [[1.0, 0.0]] * 3,
                     "friction": [[1.0, 0.0]] * 3,
@@ -364,8 +379,8 @@ def test_good_and_friction_read_independent_curves():
                         capsules_by_tool={"browser": caps}, now=now)
     g = next(e for e in lanes["good"] if e["tool_name"] == "browser")["value"]
     f = next(e for e in lanes["friction"] if e["tool_name"] == "browser")["value"]
-    assert g == _score_to_value(1.0, 0.6)   # full good curve
-    assert f == _score_to_value(1.0, 0.4)    # full friction curve, independent
+    assert g == _channel_value([1.0] * 8, 0.6)     # full good, sustained
+    assert f == _channel_value([1.0] * 8, 0.4)     # full friction, independent
 
     # A tool with ONLY good evidence (no friction bank) reads full good and
     # an HONEST ABSENCE (None) for friction -- not a fabricated 0.00.
@@ -376,7 +391,7 @@ def test_good_and_friction_read_independent_curves():
                          capsules_by_tool={"browser": caps}, now=now)
     g2 = next(e for e in lanes2["good"] if e["tool_name"] == "browser")["value"]
     f2 = next(e for e in lanes2["friction"] if e["tool_name"] == "browser")["value"]
-    assert g2 == _score_to_value(1.0, 0.6)
+    assert g2 == _channel_value([1.0] * 8, 0.6)
     assert f2 is None
 
 
