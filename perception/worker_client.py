@@ -36,6 +36,17 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Single-module identity (2026-12-15): this plugin is imported through
+# two name paths in the gateway (the hermes_plugins package name and
+# top-level ``perception.worker_client`` / bare ``worker_client`` via
+# sys.path fallbacks). Without aliasing, TWO module objects coexist,
+# each with its own ``_shared`` client singleton — two clients in one
+# process then reap each other's workers ("owner superseded" at every
+# startup). Register this module object under every known alias so any
+# import path returns the same singleton.
+for _alias in ("perception.worker_client", "worker_client"):
+    sys.modules.setdefault(_alias, sys.modules[__name__])
+
 try:  # guarded: never raise out of the import
     import pm  # type: ignore
     _PM_AVAILABLE = True
