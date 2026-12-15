@@ -223,21 +223,22 @@ def test_good_friction_value_is_channel_gated_accumulation():
                     "objective_friction": []},
     })
     import math
-    from pulse.matrix import PULSE_VALUE_HALF_LIFE_S
+    from pulse.matrix import PULSE_VALUE_HALF_LIFE_S, PULSE_ACCUM_HALF_LIFE
 
     now = 1_000_000.0
     hl = float(PULSE_VALUE_HALF_LIFE_S)
+    acc_hl = float(PULSE_ACCUM_HALF_LIFE)
     ln2 = math.log(2.0)
 
     # A matching capsule contributes a continuous evidence weight (sim=1.0
     # -> gate 1.0 for both lanes) times a recency weight; the value is a
-    # SATURATING accumulation over the count half-life (3 -> 0.31, 6 -> 0.53).
+    # SATURATING accumulation over the count half-life.
     # No matching calls -> 0.0 (the 0-baseline).
     def _val(age_s, matching, n=3, gate=1.0):
         if not matching:
             return 0.0
         weight = gate * math.exp(-ln2 * max(0.0, age_s) / hl)
-        return round(1.0 - math.exp(-(n * weight) / 8.0), 4)
+        return round(1.0 - math.exp(-(n * weight) / acc_hl), 4)
 
     # 3 FRESH calls matching the good bank (cos 1.0): value ~0.31.
     good_caps = [{"vector": [1.0, 0.0], "ts": now} for _ in range(3)]
@@ -292,29 +293,32 @@ def test_value_decoupled_from_confidence():
     import math
     from pulse.matrix import PULSE_VALUE_HALF_LIFE_S
 
+    from pulse.matrix import PULSE_ACCUM_HALF_LIFE as _ACC_HL
     now = 1_000_000.0
     hl = float(PULSE_VALUE_HALF_LIFE_S)
     ln2 = math.log(2.0)
 
     # Thin GOOD bank (1 sample -> confidence 1/3) + 8 matching FRESH capsules
-    # (ts == now): SMOOTH saturation 1-exp(-8/8) = 0.6321. It is NOT
+    # (ts == now): SMOOTH saturation 1-exp(-8/HL). It is NOT
     # capped by the thin confidence -- value != confidence.
     thin = _FakeProtos({"browser": {"good": [[1.0, 0.0]], "friction": [],
                                     "objective_friction": []}})
     fresh = [{"vector": [1.0, 0.0], "ts": now} for _ in range(8)]
     g = build_lanes(reg, thin, goal_vector=[1.0, 0.0],
                     capsules_by_tool={"browser": fresh}, now=now)["good"][0]
-    assert abs(g["value"] - round(1.0 - math.exp(-1.0), 4)) < 1e-3  # 0.6321
+    _fresh_expected = round(1.0 - math.exp(-8.0 / _ACC_HL), 4)
+    assert abs(g["value"] - _fresh_expected) < 1e-3
     assert g["level"] == "strong"
     assert g["support"]["count"] == 1
     assert abs(g["support"]["ratio"] - 1.0 / 3.0) < 1e-3  # confidence, separate
 
     # Aged capsules (ts = now - half_life): each weight halves -> weighted 4
-    # -> value 1-exp(-4/8) = 0.3935 (smooth decay below fresh).
+    # -> value 1-exp(-4/HL) (smooth decay below fresh).
     aged = [{"vector": [1.0, 0.0], "ts": now - hl} for _ in range(8)]
     ga = build_lanes(reg, thin, goal_vector=[1.0, 0.0],
                      capsules_by_tool={"browser": aged}, now=now)["good"][0]
-    assert abs(ga["value"] - round(1.0 - math.exp(-0.5), 4)) < 1e-3  # 0.3935
+    _aged_expected = round(1.0 - math.exp(-4.0 / _ACC_HL), 4)
+    assert abs(ga["value"] - _aged_expected) < 1e-3
     assert ga["value"] < g["value"]                 # decay: aged < fresh
 
     # No matching calls -> 0.0 (the 0-baseline), decoupled from confidence.
