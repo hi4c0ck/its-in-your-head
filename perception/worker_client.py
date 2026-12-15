@@ -1178,8 +1178,24 @@ _shared: OnnxWorkerClient | None = None
 _shared_lock = threading.Lock()
 
 
+def _canonical_module():
+    """The single authoritative copy of this module, if a duplicate
+    execution under another import name exists (see the sys.modules
+    alias block at the top). The alias only wins when this copy loaded
+    first; when the top-level name loaded first, a later namespaced
+    copy must delegate its singleton to the canonical module instead
+    of keeping its own ``_shared``."""
+    canon = sys.modules.get("perception.worker_client")
+    if canon is not None and canon is not sys.modules.get(__name__):
+        return canon
+    return None
+
+
 def get_shared_client(**kwargs) -> OnnxWorkerClient:
     """Process-wide client so the subprocess survives across encode() calls."""
+    canon = _canonical_module()
+    if canon is not None:
+        return canon.get_shared_client(**kwargs)
     global _shared
     if _shared is None:
         with _shared_lock:
@@ -1189,6 +1205,10 @@ def get_shared_client(**kwargs) -> OnnxWorkerClient:
 
 
 def reset_shared_client() -> None:
+    canon = _canonical_module()
+    if canon is not None:
+        canon.reset_shared_client()
+        return
     global _shared
     with _shared_lock:
         if _shared is not None:
