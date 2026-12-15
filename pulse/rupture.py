@@ -20,10 +20,12 @@ derived numbers leave this module):
 Verdict: rupture = marker_hit OR anchor >= ANCHOR_HIT
          OR (anchor >= ANCHOR_WEAK AND divergence < DIVERGENCE_MAX).
 
-The explicit-feedback dictionary (pulse/feedback.py) remains the
-FALLBACK path for direct user reactions; this module is the primary
-source because it reads the assistant's own acknowledgment, not the
-user's phrasing.
+The explicit-feedback association (engine immediacy, score-gated) is
+the secondary path for direct user reactions; this module is the
+primary source because it reads the assistant's own acknowledgment, not
+the user's phrasing. Markers are the tier-0 deterministic layer: with
+no embedding backend carrying cross-lingual semantics (sketch space),
+the marker OR-path still recognizes EN/RU acknowledgments.
 """
 from __future__ import annotations
 
