@@ -210,50 +210,34 @@ def test_friction_user_objective_parts_independent():
     assert fr2["objective"]["state"] == "ready"
 
 
-def test_good_friction_value_is_channel_gated_accumulation():
-    """P2: the semantic value builds up from recent calls that resemble the
-    tool's OWN labeled bank (0-baseline saturation), not one prompt's
-    similarity. The strongest similarity is preserved as `similarity`."""
+def test_good_friction_value_is_perceptual_curve():
+    """2026-12-15: the semantic value is the perceptual curve of the PEAK
+    similarity (strongest capsule-vs-bank), not a slow exponential
+    accumulation. Same shape for GOOD (inverted logic: higher similarity =
+    more progress bubbles) and user-FRICTION. `similarity` is preserved."""
     reg = _FakeRegistry([_row("browser", 7)])
-    # Banks carry 3 samples each -> support ratio = 3/3 = 1.0, so these
-    # assertions verify the PURE time-decayed accumulation. The balancer's
-    # support-gate (thin bank -> capped) is covered by its own dedicated test.
+    from pulse.matrix import _score_to_value
     protos = _FakeProtos({
         "browser": {"good": [[1.0, 0.0]] * 3, "friction": [[0.0, 1.0]] * 3,
                     "objective_friction": []},
     })
-    import math
-    from pulse.matrix import PULSE_VALUE_HALF_LIFE_S, PULSE_ACCUM_HALF_LIFE
-
     now = 1_000_000.0
-    hl = float(PULSE_VALUE_HALF_LIFE_S)
-    acc_hl = float(PULSE_ACCUM_HALF_LIFE)
-    ln2 = math.log(2.0)
 
-    # A matching capsule contributes a continuous evidence weight (sim=1.0
-    # -> gate 1.0 for both lanes) times a recency weight; the value is a
-    # SATURATING accumulation over the count half-life.
-    # No matching calls -> 0.0 (the 0-baseline).
-    def _val(age_s, matching, n=3, gate=1.0):
-        if not matching:
-            return 0.0
-        weight = gate * math.exp(-ln2 * max(0.0, age_s) / hl)
-        return round(1.0 - math.exp(-(n * weight) / acc_hl), 4)
-
-    # 3 FRESH calls matching the good bank (cos 1.0): value ~0.31.
+    # 3 calls matching the good bank (peak cos 1.0): value = curve at 1.0.
     good_caps = [{"vector": [1.0, 0.0], "ts": now} for _ in range(3)]
     lanes = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                         capsules_by_tool={"browser": good_caps}, now=now)
     good = next(e for e in lanes["good"] if e["tool_name"] == "browser")
-    assert good["value"] == _val(0.0, True)          # 0.3133 (3 fresh calls)
-    assert good["similarity"] == 1.0                 # preserved sub-field
-    # Aged (ts = now - 2*half_life): the value decays smoothly.
-    aged_caps = [{"vector": [1.0, 0.0], "ts": now - 2 * hl} for _ in range(3)]
-    lanes_a = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
-                          capsules_by_tool={"browser": aged_caps}, now=now)
-    good_a = next(e for e in lanes_a["good"] if e["tool_name"] == "browser")
-    assert good_a["value"] == _val(2 * hl, True)     # decayed, below fresh
-    assert good_a["value"] < good["value"]            # structural decay
+    assert good["value"] == _score_to_value(1.0, 0.6)   # full good curve
+    assert good["similarity"] == 1.0                    # preserved sub-field
+    # The value is the PEAK similarity, so count and age do not move it
+    # (the capsule window bounds recency elsewhere).
+    more = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
+                       capsules_by_tool={
+                           "browser": [{"vector": [1.0, 0.0], "ts": now}
+                                       for _ in range(12)]},
+                       now=now)
+    assert more["good"][0]["value"] == good["value"]
 
     # Quality gate: no labeled good bank -> no reading at all (None).
     empty = build_lanes(
@@ -263,22 +247,18 @@ def test_good_friction_value_is_channel_gated_accumulation():
         capsules_by_tool={"browser": good_caps}, now=now)
     assert empty["good"][0]["value"] is None
 
-    # Non-similar calls (cos 0.0 < 0.6) accumulate nothing for GOOD.
+    # Non-similar calls (cos 0.0 vs the good bank, below the 0.6 threshold)
+    # read 0.0 for GOOD ...
     dissim = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                          capsules_by_tool={
                              "browser": [{"vector": [0.0, 1.0], "ts": now}
                                          for _ in range(3)]},
                          now=now)
     assert dissim["good"][0]["value"] == 0.0
-    # ...but DO accumulate for FRICTION (match the friction bank, 0.4 gate).
-    assert dissim["friction"][0]["value"] == _val(0.0, True)  # 3 fresh calls
-
-    # Friction accumulation: 4 FRESH calls matching the friction bank.
-    fric_caps = [{"vector": [0.0, 1.0], "ts": now} for _ in range(4)]
-    lanesf = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
-                         capsules_by_tool={"browser": fric_caps}, now=now)
-    fr = next(e for e in lanesf["friction"] if e["tool_name"] == "browser")
-    assert fr["value"] == _val(0.0, True, n=4)        # saturating, 4 calls
+    # ... but the SAME calls match the friction bank, so FRICTION reads the
+    # full curve (peak cos 1.0 against the friction bank, thr 0.40).
+    assert dissim["friction"][0]["value"] == _score_to_value(1.0, 0.4)
+    fr = dissim["friction"][0]
     assert fr["similarity"] is not None  # objective/user sim sub-field kept
 
 
@@ -290,38 +270,24 @@ def test_value_decoupled_from_confidence():
     decay clock -- the capsules' ts against the request's now -- NOT a
     per-tool stateful clock)."""
     reg = _FakeRegistry([_row("browser", 7)])
-    import math
-    from pulse.matrix import PULSE_VALUE_HALF_LIFE_S
+    from pulse.matrix import _score_to_value
 
-    from pulse.matrix import PULSE_ACCUM_HALF_LIFE as _ACC_HL
     now = 1_000_000.0
-    hl = float(PULSE_VALUE_HALF_LIFE_S)
-    ln2 = math.log(2.0)
 
-    # Thin GOOD bank (1 sample -> confidence 1/3) + 8 matching FRESH capsules
-    # (ts == now): SMOOTH saturation 1-exp(-8/HL). It is NOT
-    # capped by the thin confidence -- value != confidence.
+    # Thin GOOD bank (1 sample -> confidence 1/3) + 8 matching capsules: the
+    # value is the FULL curve at peak similarity (1.0), NOT capped by the
+    # thin confidence -- value != confidence.
     thin = _FakeProtos({"browser": {"good": [[1.0, 0.0]], "friction": [],
                                     "objective_friction": []}})
     fresh = [{"vector": [1.0, 0.0], "ts": now} for _ in range(8)]
     g = build_lanes(reg, thin, goal_vector=[1.0, 0.0],
                     capsules_by_tool={"browser": fresh}, now=now)["good"][0]
-    _fresh_expected = round(1.0 - math.exp(-8.0 / _ACC_HL), 4)
-    assert abs(g["value"] - _fresh_expected) < 1e-3
+    assert abs(g["value"] - _score_to_value(1.0, 0.6)) < 1e-3  # full curve
     assert g["level"] == "strong"
     assert g["support"]["count"] == 1
     assert abs(g["support"]["ratio"] - 1.0 / 3.0) < 1e-3  # confidence, separate
 
-    # Aged capsules (ts = now - half_life): each weight halves -> weighted 4
-    # -> value 1-exp(-4/HL) (smooth decay below fresh).
-    aged = [{"vector": [1.0, 0.0], "ts": now - hl} for _ in range(8)]
-    ga = build_lanes(reg, thin, goal_vector=[1.0, 0.0],
-                     capsules_by_tool={"browser": aged}, now=now)["good"][0]
-    _aged_expected = round(1.0 - math.exp(-4.0 / _ACC_HL), 4)
-    assert abs(ga["value"] - _aged_expected) < 1e-3
-    assert ga["value"] < g["value"]                 # decay: aged < fresh
-
-    # No matching calls -> 0.0 (the 0-baseline), decoupled from confidence.
+    # No matching calls -> 0.0 (below threshold), decoupled from confidence.
     no_match = build_lanes(reg, thin, goal_vector=[1.0, 0.0],
                            capsules_by_tool={
                                "browser": [{"vector": [0.0, 1.0], "ts": now}]},
@@ -378,18 +344,17 @@ def test_good_friction_values_are_continuous_no_jumps():
     assert max(a - b for a, b in zip(aged, aged[1:])) < 0.05, aged
 
 
-def test_good_and_friction_share_one_budget_contra_verse():
-    """ENGINE: good/friction must oppose, not both saturate for one tool.
-
-    A capsule can resemble both labeled banks, so independent accumulations
-    let a tool read 0.9+ in BOTH lanes. The two lanes now split one evidence
-    budget: equal evidence -> equal moderate values; shifting evidence moves
-    them in opposite directions; their sum never exceeds the activation.
-    """
+def test_good_and_friction_read_independent_curves():
+    """2026-12-15: good and user-friction are INDEPENDENT channels, each the
+    perceptual curve of its OWN peak similarity. A tool matching both banks
+    reads full in BOTH lanes (the old shared-evidence budget that capped
+    their sum is retired)."""
     reg = _FakeRegistry([_row("browser", 7)])
+    from pulse.matrix import _score_to_value
     now = 1_000_000.0
 
-    # Same vector in both banks: every capsule matches both channels.
+    # Same vector in both banks: peak similarity drives both lanes full,
+    # independently -- their sum may exceed 1.0.
     both = _FakeProtos({
         "browser": {"good": [[1.0, 0.0]] * 3,
                     "friction": [[1.0, 0.0]] * 3,
@@ -399,23 +364,20 @@ def test_good_and_friction_share_one_budget_contra_verse():
                         capsules_by_tool={"browser": caps}, now=now)
     g = next(e for e in lanes["good"] if e["tool_name"] == "browser")["value"]
     f = next(e for e in lanes["friction"] if e["tool_name"] == "browser")["value"]
-    assert abs(g - f) < 0.01, (g, f)          # equal evidence, equal share
-    assert g + f <= 1.0, (g, f)               # never both ~0.9
-    assert g < 0.9 and f < 0.9, (g, f)
+    assert g == _score_to_value(1.0, 0.6)   # full good curve
+    assert f == _score_to_value(1.0, 0.4)    # full friction curve, independent
 
-    # Now make FRICTION evidence dominate with disjoint banks.
-    split = _FakeProtos({
-        "browser": {"good": [[1.0, 0.0]] * 3,
-                    "friction": [[0.0, 1.0]] * 3,
+    # A tool with ONLY good evidence (no friction bank) reads full good and
+    # an HONEST ABSENCE (None) for friction -- not a fabricated 0.00.
+    good_only = _FakeProtos({
+        "browser": {"good": [[1.0, 0.0]] * 3, "friction": [],
                     "objective_friction": []}})
-    caps2 = ([{"vector": [1.0, 0.0], "ts": now} for _ in range(8)] +
-             [{"vector": [0.0, 1.0], "ts": now} for _ in range(16)])
-    lanes2 = build_lanes(reg, split, goal_vector=[1.0, 0.0],
-                         capsules_by_tool={"browser": caps2}, now=now)
+    lanes2 = build_lanes(reg, good_only, goal_vector=[1.0, 0.0],
+                         capsules_by_tool={"browser": caps}, now=now)
     g2 = next(e for e in lanes2["good"] if e["tool_name"] == "browser")["value"]
     f2 = next(e for e in lanes2["friction"] if e["tool_name"] == "browser")["value"]
-    assert f2 > g2, (g2, f2)                  # opposition follows evidence
-    assert g2 < g, (g, g2)                    # good falls as friction rises
+    assert g2 == _score_to_value(1.0, 0.6)
+    assert f2 is None
 
 
 def test_goal_and_good_reach_ready_independently():

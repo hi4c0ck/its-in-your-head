@@ -74,6 +74,37 @@ PULSE_ACCUM_HALF_LIFE = 4  # 2026-12-15: lowered from 8 — with the
 # the module invariant (user vs objective "never conflated", see header).
 PULSE_OBJ_HINT_CAP = 0.30
 
+# 2026-12-15: perceptual score -> bubbles curve. The pane renders a lane value
+# as 0..PULSE_BUBBLE_MAX filled bubbles. Instead of a slow exponential
+# accumulation of many events, the value is a single monotonic perceptual
+# curve of the signal strength (strongest capsule-vs-bank similarity):
+#   bubbles = 1 + (MAX - 1) * g**PULSE_BUBBLE_EXP,  g = (score - thr) / (1 - thr)
+# Fitted to the user's anchors (friction thr 0.40): 0.40 -> 1 bubble
+# (minimum crossed), 0.50 -> ~1.6, 0.65 -> ~3.7, 1.00 -> 12. Monotonic,
+# bounded, so mild signals read small and extreme signals fill the row.
+PULSE_BUBBLE_MAX = 12
+PULSE_BUBBLE_EXP = 1.6
+
+
+def _score_to_bubbles(score: float | None, threshold: float) -> float:
+    """Map a similarity score to a 0..PULSE_BUBBLE_MAX bubble count.
+
+    Below the threshold the lane reads 0 (no signal). At the threshold the
+    first bubble lights (1). The fill rises monotonically to the maximum at
+    similarity 1.0, shaped by a perceptual power law so the low end stays
+    small and the high end compresses (0.8 -> ~6.7, 0.9 -> ~9.2 bubbles).
+    """
+    if score is None or score < threshold:
+        return 0.0
+    gate = max(0.0, min(1.0, (float(score) - float(threshold))
+                        / max(1e-6, 1.0 - float(threshold))))
+    return 1.0 + (PULSE_BUBBLE_MAX - 1.0) * gate ** PULSE_BUBBLE_EXP
+
+
+def _score_to_value(score: float | None, threshold: float) -> float:
+    """Bubble count normalised to a 0..1 lane value (value * 12 = bubbles)."""
+    return round(_score_to_bubbles(score, threshold) / PULSE_BUBBLE_MAX, 4)
+
 
 
 def neutral_cell(state: str = "neutral", value=None) -> dict:
@@ -188,6 +219,28 @@ def _lane_accumulation(capsules, bank, threshold: float, half_life: int,
         return 0.0
     return round(min(1.0, 1.0 - math.exp(
         -weighted / max(1.0, float(half_life)))), 4)
+
+
+def _capsule_strongest(capsules, bank) -> float:
+    """Strongest similarity of ANY capsule (relevance or operation vector)
+    against ``bank`` — the signal strength the perceptual curve consumes.
+
+    Returns 0.0 when either side is empty (honest absence), so the curve
+    reads 0 bubbles rather than fabricating a value.
+    """
+    if not bank or not capsules:
+        return 0.0
+    best = 0.0
+    for capsule in capsules:
+        vector = None
+        if isinstance(capsule, dict):
+            vector = capsule.get("relevance_vector") or capsule.get("vector")
+        if not vector:
+            continue
+        sim = strongest_similarity(vector, bank)
+        if sim is not None and sim > best:
+            best = sim
+    return best
 
 # -- v8 vector-space compatibility gate (single authoritative path) ---- #
 # Two embedding spaces never compare: a goal vector from encoder A
@@ -610,29 +663,28 @@ def build_lanes(registry, prototypes, session_state=None,
         user_count = len(user_supported)
         obj_count = len(obj_supported)
         good_similarity = _floor(strongest_similarity(goal_vector, good_scored))
-        # P2 contra-verse: each lane's value is its SHARE of the total
-        # good+friction evidence, scaled by an absolute activation from that
-        # total. A capsule can match both banks (tier-0 vectors are similar),
-        # so independent saturating sums let one tool read 0.9+ in BOTH lanes.
-        # Sharing the budget keeps them opposed and leaves headroom for the
-        # share to move as real feedback lands. With one channel empty this
-        # reduces exactly to the documented 1-exp(-n/half_life) accumulation.
-        good_w = _lane_weights(capsules, good_scored, thr["good"], now_ts)
-        fric_w = _lane_weights(capsules, user_scored, thr["friction"], now_ts)
-        total_w = good_w + fric_w
-        if total_w > 0.0:
-            activation = 1.0 - math.exp(
-                -total_w / max(1.0, float(PULSE_ACCUM_HALF_LIFE)))
-            raw_good = round(activation * (good_w / total_w), 4)
-            raw_user = round(activation * (fric_w / total_w), 4)
-        else:
-            raw_good = raw_user = 0.0
+        # 2026-12-15: GOOD and USER-FRICTION are INDEPENDENT channels, each
+        # reading its own signal strength through the perceptual curve (below).
+        # The old shared good+friction evidence budget (which kept them opposed
+        # and capped their sum) is retired: the curve is driven by peak
+        # similarity, not a summed evidence pool, so a tool can genuinely read
+        # full in both lanes when its activity matches both banks.
         # HONEST ABSENCE: a tool with no labeled bank (or no capsules to
         # score) has NOT measured 0.00 — it has no reading at all. Rendering
         # that as 0.00 in the pane is a fabricated value. Keep None so the
         # tooltip says "no evidence" and the rank sinks below measured cells.
-        good_value = raw_good if (good_scored and capsules) else None
-        user_hint = raw_user if (user_scored and capsules) else None
+        # 2026-12-15: values are the perceptual curve of the signal strength
+        # (strongest capsule-vs-bank similarity), not a slow exponential
+        # accumulation. Good and user-friction now each read their own
+        # channel through the same curve (good = inverted logic: higher
+        # similarity = more progress bubbles). Honest absence preserved:
+        # None when the tool has no bank or no capsules to score.
+        good_value = (_score_to_value(
+            _capsule_strongest(capsules, good_scored), thr["good"])
+            if (good_scored and capsules) else None)
+        user_hint = (_score_to_value(
+            _capsule_strongest(capsules, user_scored), thr["friction"])
+            if (user_scored and capsules) else None)
         good.append({
             "tool_id": tid, "tool_name": tool, "rank": 0,
             "value": good_value, "threshold": thr["good"],
@@ -665,10 +717,12 @@ def build_lanes(registry, prototypes, session_state=None,
                 user_fric_req if dominant == "user" else obj_fric_req)
         # P2 balancer: OBJECTIVE friction stays a SEPARATE capped hint that
         # can never read 'strong' and is never summed into the user-friction
-        # display value -- the module invariant ("never conflated").
-        # user_hint was derived from the shared good/friction budget above.
-        obj_acc = _lane_accumulation(
-            capsules, obj_scored, thr["friction"], PULSE_ACCUM_HALF_LIFE, now_ts)
+        # display value -- the module invariant ("never conflated"). Same
+        # perceptual curve as the user channel, but capped at
+        # PULSE_OBJ_HINT_CAP (3.6 bubbles) so a thin system-detected signal
+        # can never out-read real user anger.
+        obj_acc = _score_to_value(
+            _capsule_strongest(capsules, obj_scored), thr["friction"])
         obj_hint = (round(min(obj_acc, PULSE_OBJ_HINT_CAP), 4)
                     if (obj_scored and capsules) else None)
         friction_value = user_hint
