@@ -144,26 +144,11 @@ def run_story(story_id: str, turns: int = 80, seed: int = 8117,
                      "reasoning_text": reasoning,
                      "reasoning_chars": len(reasoning), "reasoning_deltas": 1},
                 ]
-                # Real collector order: core/collector.py::_on_pre_llm_call
-                # enqueues the turn, then _apply_explicit_feedback() labels the
-                # PRECEDING capsule BEFORE the worker drains the batch. Use the
-                # same real pulse.feedback association (no reimplementation)
-                # behind the same dictionary-free score gate the collector
-                # uses (2026-12-14), so story friction lands exactly as in
-                # the plugin. GOOD comes from the status-ok tool_ends.
+                # Explicit-feedback association now lives in the engine
+                # worker (immediacy feed credits the previous turn's
+                # tools inside eng.on_events(batch) below — same score
+                # gate the collector used to apply on the hot path).
                 eng.ensure_pulse_hydrated()
-                try:
-                    _score = eng.upset.score_reasoning(
-                        prompt, eng._get_backend(),
-                        str(eng._pulse_vector_space().get("id")
-                            or eng._backend_name))
-                except Exception:
-                    _score = 0.0
-                if _score >= 0.55:
-                    pulse_feedback.apply_feedback(
-                        eng.protos, eng.capsule_state(), prompt,
-                        label="friction")
-
                 eng.on_events(batch)
 
                 # Speedrun: force the REAL engine poll at chosen virtual times.

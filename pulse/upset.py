@@ -360,9 +360,10 @@ class UpsetAccumulator:
         return False
 
     def on_user_message(self, ev: dict, text: str, backend,
-                       backend_name: str | None = None,
-                       now: float | None = None,
-                       last_tool: str | None = None) -> bool:
+                           backend_name: str | None = None,
+                           now: float | None = None,
+                           last_tool: str | None = None,
+                           score: float | None = None) -> bool:
         """Immediacy feed (owner rule 2026-11-12): the user's OWN
         message is the fastest upset signal — score it NOW and step the
         window, instead of waiting for the next turn's reasoning
@@ -382,7 +383,8 @@ class UpsetAccumulator:
         self._evict_stale(ts)
         if isinstance(last_tool, str) and last_tool:
             st["last_tool"] = last_tool
-        self._step(st, self.score_reasoning(text, backend, backend_name))
+        self._step(st, self.score_reasoning(text, backend, backend_name)
+                   if score is None else score)
         return True
 
     def close_session(self, session_id: str | None,

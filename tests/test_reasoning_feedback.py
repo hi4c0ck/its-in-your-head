@@ -198,7 +198,7 @@ def test_negative_utterance_records_friction(monkeypatch):
     _user_turn(eng, turn_id="t1", ts=999.0)
     prompt_vec = eng._lookup_prompt_vector("t1")
     eng.on_events([_tool_end(tool="read_file")])
-    _user_turn_via_collector("still broken", eng)
+    _user_turn(eng, turn_id="t9", text="still broken")
     assert eng.protos.bank("read_file")["friction"] == [prompt_vec]
     # The successful tool_end itself is behavioural GOOD evidence; explicit
     # friction is a separate label, never a rewrite of that success.
@@ -234,7 +234,7 @@ def test_detector_fault_degrades_to_observer_only(monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("detector down")
     monkeypatch.setattr(eng.upset, "score_reasoning", _boom)
-    out = _user_turn_via_collector("thanks, that worked", eng)
+    out = _user_turn(eng, turn_id="t9", text="thanks, that worked")
     assert out is None  # observer-only, no crash out of the hook
     # The successful call still lands GOOD; the faulted detector adds
     # nothing further (no duplicate, no crash).

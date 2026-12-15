@@ -71,11 +71,7 @@ def test_explicit_feedback_drives_good_and_friction_lanes():
     assert len(values("good")) > 1, values("good")
     assert len(values("friction")) > 1, values("friction")
     src = (ROOT / "tests" / "metrics_emulation" / "harness.py").read_text(encoding="utf-8")
-    assert "pulse_feedback.apply_feedback" in src
-    # Dictionary-free gate (2026-12-14): harness mirrors the collector's
-    # upset-anchor score gate with an explicit friction label.
-    assert "score_reasoning" in src
-    assert 'label="friction"' in src
+    assert "eng.on_events(batch)" in src  # engine-side association (immediacy credit)
 
 
 def test_speedrun_forces_engine_polls_at_chosen_times():

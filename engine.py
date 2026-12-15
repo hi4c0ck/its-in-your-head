@@ -1376,16 +1376,36 @@ class Engine:
             # in memory only (C6: never stored or logged).
             if not good_reset:
                 space = self._pulse_vector_space()
+                _score = self.upset.score_reasoning(
+                    text, self._get_backend(),
+                    str(space.get("id") or self._backend_name))
                 stepped = self.upset.on_user_message(
                     ev, text, self._get_backend(),
                     str(space.get("id") or self._backend_name),
                     last_tool=self._last_tool_by_session.get(
-                        str(ev.get("session_id") or "local")))
+                        str(ev.get("session_id") or "local")),
+                    score=_score)
                 if stepped:
                     # Immediacy: the pane must see the friction the moment
                     # the user's harsh message lands — persist NOW, not
                     # only at the next turn boundary.
                     self._upset_persist_state(ev)
+                # Explicit-feedback association (moved from the collector
+                # hot path 2026-12-14 — pre-LLM stays I/O/encode-free): a
+                # harsh user reaction (anchor score over the rupture-arm
+                # threshold) credits the PREVIOUS turn's tools with USER
+                # friction in the prompt domain — same vector/guardrail
+                # as rupture; banks persist at batch end.
+                if _score >= 0.55 and self._last_turn_tools:
+                    _vec = self._lookup_prompt_vector(
+                        self._last_tool_turn_id)
+                    if _vec:
+                        _prov = (space.get("id") or self._backend_name,
+                                 space.get("model_version"))
+                        for _tool in dict.fromkeys(self._last_turn_tools):
+                            self.protos.record_feedback(
+                                _tool, list(_vec), text,
+                                provenance=_prov, label="friction")
         except Exception:
             logger.exception(
                 "its-in-your-head: engine good-reset feed failed")

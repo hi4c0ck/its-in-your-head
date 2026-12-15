@@ -132,77 +132,16 @@ def _flush_reasoning(turn_id, session_id=None):
 # --- pre-existing hooks (behavior unchanged) ----------------------------
 
 def _apply_explicit_feedback(message) -> None:
-    """Deterministic explicit-feedback -> prototypes association.
+    """Explicit-feedback association — MOVED to the engine worker.
 
-    Runs after the turn is captured. Detection/association is fully
-    fault-isolated: any exception (including a detector fault) yields
-    no label, the observer continues, and raw text is never logged.
-    Only the in-memory engine store is touched (no file I/O).
+    The collector hot path (pre-LLM, gateway thread) must stay I/O- and
+    encode-free: it neither hydrates the DB nor scores text. The engine
+    immediacy feed (``Engine._on_user_turn``) already anchor-scores the
+    user message on the worker thread and credits the previous turn's
+    tools with USER friction there (prompt-domain, batch-end persist).
+    Kept as a no-op seam for callers/tests; raw text is never logged.
     """
-    try:
-        eng = engine.get_engine()
-        # Hydrate BEFORE the feedback gate (feedback may precede the
-        # first dashboard read; hydration is this hook's other job and
-        # must run regardless of the gate outcome).
-        ensure = getattr(eng, "ensure_pulse_hydrated", None)
-        if callable(ensure):
-            ensure()
-        # Dictionary-free gating (owner 2026-12-14): the explicit-feedback
-        # association is armed by the language-agnostic upset-anchor
-        # score of the user text (same threshold as the rupture arm) —
-        # any-language text scores by cosine in the multilingual space.
-        try:
-            _space = eng._pulse_vector_space()
-            _score = eng.upset.score_reasoning(
-                message, eng._get_backend(),
-                str(_space.get("id") or eng._backend_name))
-        except Exception:
-            return
-        if _score < 0.55:
-            return
-        caps = eng.capsule_state()
-        # One reaction to an assistant turn reflects ALL tools that turn
-        # used. Share the PRECEDING turn's prompt-derived vector across
-        # the whole credit set; legacy engines without turn tracking keep
-        # the single most-recent-capsule path.
-        recent_tools = getattr(eng, "recent_turn_tools", None)
-        tools = list(recent_tools()) if callable(recent_tools) else []
-        turn_id = getattr(eng, "_last_tool_turn_id", None)
-        lookup = getattr(eng, "_lookup_prompt_vector", None)
-        relevance = (lookup(turn_id) if callable(lookup) and turn_id
-                     else None)
-        if relevance is None:
-            latest_ts = None
-            for _tool, items in (caps or {}).items():
-                for cap in items or []:
-                    if not isinstance(cap, dict):
-                        continue
-                    cts = cap.get("ts") or 0
-                    if latest_ts is None or cts > latest_ts:
-                        latest_ts = cts
-                        relevance = (lookup(cap.get("turn_id"))
-                                     if callable(lookup) else None)
-        if relevance is None:
-            # No prompt-domain vector available (cold engine: no user turn
-            # cached yet). Storing the capsule operation vector would
-            # pollute the prompt-scored banks — measured 2026-12-05 as the
-            # contamination path behind the frozen/inert banks. Skip the
-            # association instead; no evidence beats wrong-domain evidence.
-            return
-        backend = getattr(eng, "_backend_name", None)
-        apply_feedback(eng.protos, caps, message,
-                       relevance_vector=relevance,
-                       label="friction",
-                       provenance=((backend, None)
-                                   if relevance is not None and backend
-                                   else None),
-                       tools=tools or None)
-        note = getattr(eng, "note_pulse_write", None)
-        if callable(note):
-            note()
-    except Exception:
-        logger.exception(
-            "its-in-your-head: explicit feedback association failed")
+    return
 
 
 def _on_pre_llm_call(**kwargs):

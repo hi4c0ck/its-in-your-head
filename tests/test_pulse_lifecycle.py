@@ -124,6 +124,9 @@ def test_feedback_before_first_poll_associates_correctly(env):
     # Simulate persisted capsule being the most recent: hydration must
     # run inside collector._apply_explicit_feedback before association.
     collector._apply_explicit_feedback("great job")
+    # Association moved to the engine worker (2026-12-14): the collector
+    # seam is a no-op; hydration happens on the engine's own first read.
+    fresh.pulse_view()
     # Hydration ran inside the association call (the bank below is
     # restored state). The cold engine has no cached prompt vector, so
     # the association stores nothing (never the capsule operation
