@@ -11,7 +11,6 @@ import pytest
 import embedder
 import metrics
 from perception import anchors
-from pulse.feedback import MAX_WORDS, detect_feedback
 
 
 @pytest.fixture(autouse=True)
@@ -160,60 +159,16 @@ def test_reset_clears_interpreted_evidence():
     assert eng.portrait.snapshot()["interpreted"]["evidence_count"] == 0
 
 
-# --- detector unit behaviour ----------------------------------------------
+# --- no dictionaries (owner 2026-12-14) -----------------------------------
 
-@pytest.mark.parametrize("text,expected", [
-    ("thanks, that worked", "good"),
-    ("thank you so much", "good"),
-    ("you fixed it", "good"),
-    ("that did it", "good"),
-    ("good job", "good"),
-    ("still broken", "friction"),
-    ("it did not work", "friction"),
-    ("no it failed", "friction"),
-    ("that is wrong", "friction"),
-    ("now run the tests", None),
-    ("what about the dashboard?", None),
-    ("hmm, interesting", None),
-    ("", None),
-    (None, None),
-])
-def test_detect_feedback_table(text, expected):
-    assert detect_feedback(text) == expected
-
-
-def test_detect_feedback_long_utterance_never_labeled():
-    # Gratitude BURIED mid-clause in a long task description stays unlabeled;
-    # only an isolated clause-start acknowledgement is promoted (below).
-    text = "please " + " ".join(["please"] * MAX_WORDS) + " thanks again"
-    assert len(text.split()) > MAX_WORDS
-    assert detect_feedback(text) is None
-
-
-def test_detect_feedback_clause_start_thanks_in_long_message():
-    text = ("dat huge! Thanks. Keep investigate, we should follow "
-            "is everything going straight forward as our expectations.")
-    assert len(text.split()) > MAX_WORDS
-    assert detect_feedback(text) == "good"
-
-
-def test_detect_feedback_negative_outranks_positive():
-    assert detect_feedback("good job but still broken") == "friction"
-
-
-def test_detect_feedback_russian_phrases():
-    # Russian family (2026-12-06): dissatisfaction in the owner's working
-    # language must label friction; negative outranks positive.
-    assert detect_feedback("я очень недоволен") == "friction"
-    assert detect_feedback("что за хуйня, всё сломалось") == "friction"
-    assert detect_feedback("это не работает, переделай") == "friction"
-    assert detect_feedback("не работает, но спасибо за попытку") == "friction"
-    assert detect_feedback("не понял, поясни попроще") == "friction"
-    assert detect_feedback("спасибо, отлично") == "good"
-    assert detect_feedback("починил, спасибо") == "good"
-    assert detect_feedback("понял, спасибо") == "good"
-    # Word-boundary safety: "неплохо" must not read as friction "плохо".
-    assert detect_feedback("неплохо вышло") is None
+def test_no_feedback_dictionary_exists():
+    # NO phrase dictionaries in any language: labels come from
+    # language-agnostic anchor scoring upstream, never wordlists.
+    import pulse.feedback as fb
+    import pulse.prototypes as pr
+    assert not hasattr(fb, "detect_feedback")
+    assert not hasattr(fb, "FEEDBACK_RULES")
+    assert not hasattr(pr, "classify_feedback")
 
 
 # --- feedback -> prototypes (collector seam) -------------------------------
@@ -235,8 +190,11 @@ def test_positive_utterance_credits_all_tools_in_preceding_turn():
     assert eng.protos.labeled_count("read_file") == 1
 
 
-def test_negative_utterance_records_friction():
+def test_negative_utterance_records_friction(monkeypatch):
     eng = _eng()
+    # Anchor gate open (association mechanics under test; anchor quality
+    # is covered by the upset suite).
+    monkeypatch.setattr(eng.upset, "score_reasoning", lambda *a, **k: 0.9)
     _user_turn(eng, turn_id="t1", ts=999.0)
     prompt_vec = eng._lookup_prompt_vector("t1")
     eng.on_events([_tool_end(tool="read_file")])
@@ -273,9 +231,9 @@ def test_detector_fault_degrades_to_observer_only(monkeypatch):
     prompt_vec = eng._lookup_prompt_vector("t1")
     eng.on_events([_tool_end(tool="read_file")])
 
-    def _boom(text):
+    def _boom(*a, **k):
         raise RuntimeError("detector down")
-    monkeypatch.setattr(collector, "detect_feedback", _boom)
+    monkeypatch.setattr(eng.upset, "score_reasoning", _boom)
     out = _user_turn_via_collector("thanks, that worked", eng)
     assert out is None  # observer-only, no crash out of the hook
     # The successful call still lands GOOD; the faulted detector adds

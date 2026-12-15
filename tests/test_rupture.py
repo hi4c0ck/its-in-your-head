@@ -64,9 +64,14 @@ def test_evaluate_marker_without_backend():
 
 # -- engine flow -------------------------------------------------------------- #
 
-def test_rupture_credits_previous_turn_tools(_tmp_db):
+def test_rupture_credits_previous_turn_tools(_tmp_db, monkeypatch):
     import engine
     eng = engine.Engine()
+    # No dictionaries (2026-12-14): the watch arms on the upset-anchor
+    # score only — stub it open (anchor quality is upset-suite scope;
+    # with the real multilingual encoder the RU text scores near the
+    # English anger anchors by construction).
+    monkeypatch.setattr(eng.upset, "score_reasoning", lambda *a, **k: 0.8)
     t = time.time()
     eng.on_events([
         _turn("Fix the parser please", "t1", t),

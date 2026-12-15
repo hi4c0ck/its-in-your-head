@@ -90,10 +90,10 @@ def test_agent_side_persists_pulse_state(agent_env):
         assert conn.execute(
             "SELECT calls_completed FROM pulse_tools"
             " WHERE tool_name = 'read_file'").fetchone()[0] == 1
-        # GOOD rows: the read_file tool_end status-slice write plus the
-        # collector's turn-wide feedback credit (both tools used in the
-        # preceding turn share the prompt-derived relevance vector;
-        # the read_file duplicate is deduped, terminal's is new).
+        # GOOD rows: only the read_file status-ok slice write. The old
+        # collector dictionary credit ("great job" -> turn-wide GOOD) is
+        # gone (2026-12-14: no dictionaries; the errored terminal call
+        # earns objective friction only, never a GOOD row).
         assert conn.execute(
             "SELECT COUNT(*) FROM pulse_prototypes"
             " WHERE bank = 'good' AND tool_name = 'read_file'"
@@ -101,7 +101,7 @@ def test_agent_side_persists_pulse_state(agent_env):
         assert conn.execute(
             "SELECT COUNT(*) FROM pulse_prototypes"
             " WHERE bank = 'good' AND tool_name = 'terminal'"
-        ).fetchone()[0] == 1
+        ).fetchone()[0] == 0
         assert conn.execute(
             "SELECT COUNT(*) FROM pulse_prototypes"
             " WHERE bank = 'objective_friction'").fetchone()[0] == 1

@@ -403,7 +403,7 @@ def test_prototypes_store_prompt_domain_vector_not_operation_vector():
     assert apply_feedback(
         store2, {"web_search": [cap]}, "good, fixed it",
         relevance_vector=VEC,
-        provenance=("tier-1-onnx", None)) == "good"
+        provenance=("tier-1-onnx", None), label="good") == "good"
     assert store2.bank("web_search")["good"] == [VEC]
 
 

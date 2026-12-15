@@ -7,7 +7,7 @@ from pulse.activity_encoder import (
     handle_pre_tool_call, sanitize_operation,
 )
 from pulse.matrix import build_matrix
-from pulse.prototypes import PrototypeStore, classify_feedback
+from pulse.prototypes import PrototypeStore
 from pulse.tool_registry import ToolRegistry
 from perception.encoder import Tier0SketchBackend
 
@@ -189,7 +189,7 @@ def test_friction_only_from_labeled_or_objective(registry, backend):
     assert len(bank["objective_friction"]) == 1
     # Labeled criticism -> user FRICTION.
     cap = build_capsule(_end("terminal"), backend=backend)
-    assert store.record_feedback("terminal", cap, "this is terrible, redo it") == "friction"
+    assert store.record_feedback("terminal", cap, "this is terrible, redo it", label="friction") == "friction"
     assert len(store.bank("terminal")["friction"]) == 1
     rows = build_matrix(registry, store, goal_text="run git status", backend=backend)
     assert rows[0]["friction"]["user"] is not None
@@ -208,21 +208,14 @@ def test_tool_error_is_not_user_dissatisfaction(registry, backend):
 def test_positive_feedback_labels_good(backend):
     store = PrototypeStore()
     cap = build_capsule(_end("read_file"), backend=backend)
-    assert classify_feedback("Thanks, perfect work!") == "good"
-    assert classify_feedback("that was wrong and broken") == "friction"
-    assert classify_feedback("hmm, interesting") is None
-    # Unified table (pulse.feedback.FEEDBACK_RULES is single source):
-    # standalone positives match through the detector's word boundaries.
-    assert classify_feedback("great") == "good"
-    assert classify_feedback("perfect") == "good"
-    assert classify_feedback("excellent") == "good"
-    # Negative precedence across the merged table.
-    assert classify_feedback("good job but still broken") == "friction"
-    assert classify_feedback("brilliant, totally useless") == "friction"
-    # Long utterances (>12 words) are never labeled.
-    assert classify_feedback("please " + "please " * 12 + " thanks again") is None
-    assert store.record_feedback("read_file", cap, "great job, thank you") == "good"
+    # No dictionaries (2026-12-14): labels are caller-decided (anchor
+    # scoring upstream). The store applies the given label verbatim and
+    # never classifies text itself.
+    assert store.record_feedback("read_file", cap, "any text", label="good") == "good"
     assert len(store.bank("read_file")["good"]) == 1
+    assert store.record_feedback("read_file", cap, "any text") is None
+    assert store.record_feedback("read_file", cap, "any text", label="friction") == "friction"
+    assert len(store.bank("read_file")["friction"]) == 1
 
 
 def test_prototypes_bounded_oldest_evicted(backend):

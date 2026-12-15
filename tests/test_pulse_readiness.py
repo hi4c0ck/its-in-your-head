@@ -16,9 +16,8 @@ import pytest
 from core.settings import DEFAULTS, load, readiness_thresholds
 from pulse import matrix as _matrix
 from pulse.activity_encoder import build_capsule
-from pulse.feedback import FEEDBACK_RULES, detect_feedback
 from pulse.matrix import build_matrix
-from pulse.prototypes import PrototypeStore, classify_feedback
+from pulse.prototypes import PrototypeStore
 from pulse.tool_registry import ToolRegistry
 from perception.encoder import Tier0SketchBackend
 
@@ -323,27 +322,16 @@ def test_no_goal_vector_all_cells_empty(registry, backend):
     assert row["friction"]["dominant_source"] is None
 
 
-# --- phrase-table unification -------------------------------------------------
+# --- no phrase dictionaries (owner 2026-12-14) ------------------------------
 
-def test_single_phrase_table_consumed_by_both_paths():
-    assert ("good", "great") in FEEDBACK_RULES
-    assert ("good", "perfect") in FEEDBACK_RULES
-    assert ("good", "excellent") in FEEDBACK_RULES
-    # classify_feedback delegates to the same detector: one table.
-    for text, expected in [("great", "good"), ("perfect", "good"),
-                           ("excellent", "good"), ("thanks", "good"),
-                           ("still broken", "friction"),
-                           ("that was wrong", "friction"),
-                           ("hmm, interesting", None), ("", None),
-                           (None, None)]:
-        assert classify_feedback(text) == expected == detect_feedback(text)
-    assert classify_feedback("please " + "please " * 12 + " thanks again") is None
-
-
-def test_mixed_utterance_negative_precedence():
-    assert detect_feedback("good job but still broken") == "friction"
-    assert classify_feedback("brilliant, totally useless") == "friction"
-    assert classify_feedback("perfect! except it failed") == "friction"
+def test_no_dictionary_symbols():
+    # Labels arrive pre-decided from language-agnostic anchor scoring;
+    # no phrase table/detector/classifier may exist in the live path.
+    import pulse.feedback as fb
+    import pulse.prototypes as pr
+    assert not hasattr(fb, "FEEDBACK_RULES")
+    assert not hasattr(fb, "detect_feedback")
+    assert not hasattr(pr, "classify_feedback")
 
 
 # --- bridge mirror parity -----------------------------------------------------

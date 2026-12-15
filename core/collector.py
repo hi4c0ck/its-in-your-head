@@ -18,13 +18,13 @@ try:  # hermes namespaced import (gateway) vs top-level import (tests)
     from . import events, settings
     from .session_state import SessionState
     from ..adaptation.injection import build_injection
-    from ..pulse.feedback import apply_feedback, detect_feedback
+    from ..pulse.feedback import apply_feedback
 except ImportError:
     import metrics, engine
     from core import events, settings
     from core.session_state import SessionState
     from adaptation.injection import build_injection
-    from pulse.feedback import apply_feedback, detect_feedback
+    from pulse.feedback import apply_feedback
 
 logger = logging.getLogger(__name__)
 
@@ -140,15 +140,26 @@ def _apply_explicit_feedback(message) -> None:
     Only the in-memory engine store is touched (no file I/O).
     """
     try:
-        if detect_feedback(message) is None:
-            return
         eng = engine.get_engine()
-        # Hydrate BEFORE feedback association (feedback may precede the
-        # first dashboard read). Worker/association path only — never
-        # the sync tool-start hot path.
+        # Hydrate BEFORE the feedback gate (feedback may precede the
+        # first dashboard read; hydration is this hook's other job and
+        # must run regardless of the gate outcome).
         ensure = getattr(eng, "ensure_pulse_hydrated", None)
         if callable(ensure):
             ensure()
+        # Dictionary-free gating (owner 2026-12-14): the explicit-feedback
+        # association is armed by the language-agnostic upset-anchor
+        # score of the user text (same threshold as the rupture arm) —
+        # any-language text scores by cosine in the multilingual space.
+        try:
+            _space = eng._pulse_vector_space()
+            _score = eng.upset.score_reasoning(
+                message, eng._get_backend(),
+                str(_space.get("id") or eng._backend_name))
+        except Exception:
+            return
+        if _score < 0.55:
+            return
         caps = eng.capsule_state()
         # One reaction to an assistant turn reflects ALL tools that turn
         # used. Share the PRECEDING turn's prompt-derived vector across
@@ -181,6 +192,7 @@ def _apply_explicit_feedback(message) -> None:
         backend = getattr(eng, "_backend_name", None)
         apply_feedback(eng.protos, caps, message,
                        relevance_vector=relevance,
+                       label="friction",
                        provenance=((backend, None)
                                    if relevance is not None and backend
                                    else None),

@@ -34,17 +34,6 @@ DEFAULT_MIN_LABELED = 3
 OBJECTIVE_STATUSES = frozenset({"error", "timeout", "failed", "failure"})
 
 
-def classify_feedback(text) -> str | None:
-    """Explicit feedback only. Returns 'good' | 'friction' | None.
-
-    The phrase table lives in ``pulse.feedback.FEEDBACK_RULES`` (single
-    source): this delegates to ``detect_feedback`` so both the hot-path
-    detector and this classifier share one table and one set of
-    guardrails (12-word max, negative precedence, word boundaries).
-    """
-    from .feedback import detect_feedback
-
-    return detect_feedback(text)
 
 
 def cosine(a, b) -> float:
@@ -221,11 +210,15 @@ class PrototypeStore:
 
     def record_feedback(self, tool: str, capsule_or_vector, text,
                         user_attributed: bool = False,
-                        provenance: tuple | None = None) -> str | None:
-        """Explicit feedback -> GOOD/FRICTION on the preceding capsule.
-        User-attributed execution failure -> FRICTION. Returns the label
-        applied, or None for neutral feedback."""
-        label = classify_feedback(text)
+                        provenance: tuple | None = None,
+                        label: str | None = None) -> str | None:
+        """Caller-labeled feedback -> GOOD/FRICTION on the preceding capsule.
+
+        The label is decided UPSTREAM by language-agnostic anchor
+        scoring (owner 2026-12-14: no phrase dictionaries in any
+        language). ``user_attributed`` execution failure -> FRICTION
+        when no label was supplied. Returns the label applied, or None
+        for neutral feedback."""
         if label is None and user_attributed:
             label = "friction"
         if label is None:

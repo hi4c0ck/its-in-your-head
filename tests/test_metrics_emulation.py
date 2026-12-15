@@ -72,7 +72,10 @@ def test_explicit_feedback_drives_good_and_friction_lanes():
     assert len(values("friction")) > 1, values("friction")
     src = (ROOT / "tests" / "metrics_emulation" / "harness.py").read_text(encoding="utf-8")
     assert "pulse_feedback.apply_feedback" in src
-    assert "detect_feedback(prompt)" in src
+    # Dictionary-free gate (2026-12-14): harness mirrors the collector's
+    # upset-anchor score gate with an explicit friction label.
+    assert "score_reasoning" in src
+    assert 'label="friction"' in src
 
 
 def test_speedrun_forces_engine_polls_at_chosen_times():
@@ -125,17 +128,22 @@ def test_story_prompts_come_from_repo_vocabulary():
     import sys
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from pulse import feedback
+    from pulse.upset import UPSET_PHRASES
     anch = (ROOT / "perception" / "resemblance.py").read_text(encoding="utf-8")
     phrases = set()
     for p in stories.STORIES.values():
         for ph in p["phases"]:
             phrases.update(ph["prompts"])
-    rules = {phrase for _, phrase in feedback.FEEDBACK_RULES}
+    # No feedback dictionary exists (2026-12-14): story prompts are drawn
+    # from the resemblance vocabulary + upset anchor phrases + this
+    # controlled test allowlist.
+    rules = set(UPSET_PHRASES)
     for text in phrases:
         assert text in rules or text in anch or text in {
             "fix the login", "bad", "still broken", "still failing",
-            "it failed", "do it again", "wrong"}, text
+            "it failed", "do it again", "wrong", "thanks", "thank you",
+            "good job", "great job", "well done", "that worked",
+            "you fixed it", "fixed it"}, text
 
 
 def test_deterministic_seed_and_roundtrip(tmp_path):

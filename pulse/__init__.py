@@ -12,7 +12,7 @@ from .activity_encoder import (
     build_capsule, encode_capsule, sanitize_operation, duration_bucket,
     handle_pre_tool_call, handle_post_tool_call, CAPSULE_FIELDS,
 )
-from .prototypes import PrototypeStore, classify_feedback, cosine
+from .prototypes import PrototypeStore, cosine
 from .matrix import build_matrix, neutral_cell
 
 __all__ = [
@@ -20,6 +20,6 @@ __all__ = [
     "build_capsule", "encode_capsule", "sanitize_operation",
     "duration_bucket", "handle_pre_tool_call", "handle_post_tool_call",
     "CAPSULE_FIELDS",
-    "PrototypeStore", "classify_feedback", "cosine",
+    "PrototypeStore", "cosine",
     "build_matrix", "neutral_cell",
 ]

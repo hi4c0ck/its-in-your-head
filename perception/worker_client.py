@@ -374,20 +374,41 @@ def _live_worker_pids(interpreter=None) -> set:
     return out
 
 
+_SWEEP_INTERVAL_S = 60.0   # process-table enumeration throttle (per process)
+_SWEEP_GRACE_S = 120.0     # unregistered pid must be observed this long
+_sweep_last_run = [0.0]
+_sweep_seen: dict = {}
+
+
 def _sweep_unregistered_workers(model_dir, keep_pid=None, interpreter=None) -> list:
     """Terminate live workers that the registry does NOT account for.
 
+    Structural contract (2026-12-14 respawn-storm fix): a peer Hermes
+    process that just spawned has NOT written its registry entry yet, so
+    an immediate process-table kill based on a registry snapshot makes
+    two processes reap each other's fresh workers forever (each kill
+    forces the victim's client to respawn, whose sweep then kills the
+    next fresh worker). Therefore: (a) the enumeration runs at most once
+    per ``_SWEEP_INTERVAL_S`` per process — it is a WMI process-table
+    walk on Windows and must never ride every spawn; (b) an unregistered
+    pid is terminated only after being observed continuously for
+    ``_SWEEP_GRACE_S`` (true orphans stay visible that long; peers mid-
+    spawn register within milliseconds and are never touched). Live-
+    owner registered workers stay protected; dead-owner orphans remain
+    covered by ``_reap_stale_workers`` + the owner-death watchdog.
+
     ``keep_pid`` is the caller's own just-spawned worker (protected even if
-    its entry has not been written yet). A live worker is kept if a registry
-    entry records it as the current worker of a LIVE owner, or if it is the
-    keep_pid. Everything else — lost tracking, prior generations of a
-    long-lived owner — is terminated (image-guarded). ``interpreter`` scopes
-    the process-table sweep to THIS profile's dedicated venv. Returns PIDs
+    its entry has not been written yet). ``interpreter`` scopes the
+    process-table sweep to THIS profile's dedicated venv. Returns PIDs
     killed.
     """
     reg = _registry_dir(model_dir)
     if reg is None:
         return []
+    _now = time.monotonic()
+    if _now - _sweep_last_run[0] < _SWEEP_INTERVAL_S:
+        return []
+    _sweep_last_run[0] = _now
     protected: set = set()
     if keep_pid:
         protected.add(int(keep_pid))
@@ -400,15 +421,23 @@ def _sweep_unregistered_workers(model_dir, keep_pid=None, interpreter=None) -> l
             continue
         if wpid and _pid_alive(owner):
             protected.add(wpid)
+    live = _live_worker_pids(interpreter)
+    for _p in list(_sweep_seen):
+        if _p not in live:
+            del _sweep_seen[_p]
     killed = []
-    for pid in _live_worker_pids(interpreter) - protected:
+    for pid in live - protected:
         if pid == os.getpid():
+            continue
+        _first = _sweep_seen.setdefault(pid, _now)
+        if _now - _first < _SWEEP_GRACE_S:
             continue
         # Identity belt: exact-image enumeration scopes to this profile's venv;
         # the marker/image check is kept too (existing guard tests stub it, and a
         # fake-worker test shares sys.executable with unrelated processes).
         if _pid_alive(pid) and _proc_is_our_worker(pid) and _terminate_pid(pid):
             killed.append(pid)
+            _sweep_seen.pop(pid, None)
             logger.info("its-in-your-head: swept unregistered ONNX worker pid %d", pid)
     return killed
 

@@ -1130,17 +1130,14 @@ class Engine:
         if not isinstance(text, str) or not text.strip():
             return
         try:
-            try:
-                from .pulse.feedback import detect_feedback
-            except ImportError:
-                from pulse.feedback import detect_feedback
-            unpleasant = detect_feedback(text) == "friction"
-            if not unpleasant:
-                space = self._pulse_vector_space()
-                score = self.upset.score_reasoning(
-                    text, self._get_backend(),
-                    str(space.get("id") or self._backend_name))
-                unpleasant = score >= 0.55
+            # No dictionaries (owner 2026-12-14): the rupture watch arms
+            # ONLY on the language-agnostic upset-anchor score of the
+            # incoming user text in the multilingual encoder space.
+            space = self._pulse_vector_space()
+            score = self.upset.score_reasoning(
+                text, self._get_backend(),
+                str(space.get("id") or self._backend_name))
+            unpleasant = score >= 0.55
         except Exception:
             logger.exception(
                 "its-in-your-head: rupture watch arm failed")
@@ -1361,11 +1358,10 @@ class Engine:
         # untouched (D6). Only the boolean decision crosses into the
         # accumulator — the raw message is never stored or logged.
         try:
-            try:
-                from .pulse.feedback import detect_feedback
-            except ImportError:
-                from pulse.feedback import detect_feedback
-            good_reset = detect_feedback(text) == "good"
+            # Dictionaries removed (owner 2026-12-14): no wordlist
+            # good-reset. F' settles through the upset window decay and
+            # the reasoning/user-message anchor scores only.
+            good_reset = False
             released = self.upset.on_user_turn(ev, good_reset=good_reset)
             if released:
                 # D5 release: a good reaction just cleared F' — mirror it
