@@ -69,6 +69,14 @@ def _ensure_schema(conn) -> None:
     """Lazy bootstrap of the derived-vector tables (idempotent; the
     pulse_tools table is bootstrapped by the registry/migration)."""
     conn.executescript(_migration.PULSE_STATE_DDL)
+    # Additive column (2026-12-15): prompt-domain relevance vector per
+    # capsule, so the dashboard child scores lanes in the same domain
+    # as the banks/goal instead of falling back to operation vectors
+    # (cross-domain cosine pins every lane value at ~0).
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(pulse_capsules)")}
+    if cols and "relevance_vector" not in cols:
+        conn.execute(
+            "ALTER TABLE pulse_capsules ADD COLUMN relevance_vector BLOB")
     conn.commit()
 
 
@@ -141,16 +149,19 @@ def persist_capsule(capsule: dict, cap: int) -> None:
     # unknown space).
     backend = capsule.get("backend")
     model_version = capsule.get("model_version")
+    relevance_blob = pack_vector(capsule.get("relevance_vector"))
     try:
         conn = _database.connect()
         try:
             _ensure_schema(conn)
             conn.execute(
                 "INSERT INTO pulse_capsules (tool_name, ts, vector,"
-                " backend, model_version) VALUES (?, ?, ?, ?, ?)",
+                " backend, model_version, relevance_vector)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
                 (tool, ts, blob,
                  str(backend) if backend else None,
-                 str(model_version) if model_version else None))
+                 str(model_version) if model_version else None,
+                 relevance_blob))
             conn.execute(
                 "DELETE FROM pulse_capsules WHERE tool_name = ? AND id"
                 " NOT IN (SELECT id FROM pulse_capsules WHERE tool_name = ?"
@@ -396,6 +407,7 @@ def load_pulse_state_checked() -> tuple[dict, bool]:
         conn = _database.connect()
         try:
             _migration.schema_bootstrap(conn)
+            _ensure_schema(conn)  # additive-column guard (relevance_vector)
             banks: dict = {}
             banks_meta: dict = {}
             for tool, bank, blob, backend, model_version in conn.execute(
@@ -416,16 +428,17 @@ def load_pulse_state_checked() -> tuple[dict, bool]:
                 banks_meta.setdefault(str(tool), {})[bank] = {
                     "backend": backend, "model_version": model_version}
             capsules: dict = {}
-            for tool, ts, blob, backend, model_version in conn.execute(
+            for tool, ts, blob, backend, model_version, rel_blob in conn.execute(
                     "SELECT tool_name, ts, vector, backend,"
-                    " model_version FROM pulse_capsules"
+                    " model_version, relevance_vector FROM pulse_capsules"
                     " ORDER BY tool_name, ts, id"):
                 vec = unpack_vector(blob)
                 if vec is None:
                     continue
                 capsules.setdefault(str(tool), []).append(
                     {"vector": vec, "ts": ts, "tool_name": str(tool),
-                     "backend": backend, "model_version": model_version})
+                     "backend": backend, "model_version": model_version,
+                     "relevance_vector": unpack_vector(rel_blob)})
             goal_vector = None
             goal_ts = None
             goal_backend = None

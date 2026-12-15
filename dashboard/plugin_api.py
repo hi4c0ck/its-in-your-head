@@ -1043,16 +1043,25 @@ def _pulse_shape() -> dict:
         ).fetchone()
         if goal_row is not None:
             goal_vector = _unpack_pulse_vector(goal_row[1])
-        for tool, ts, blob, backend, model_version in conn.execute(
-                "SELECT tool_name, ts, vector, backend, model_version"
-                " FROM pulse_capsules"
+        if "relevance_vector" not in {
+                r[1] for r in conn.execute(
+                    "PRAGMA table_info(pulse_capsules)")}:
+            conn.execute(
+                "ALTER TABLE pulse_capsules"
+                " ADD COLUMN relevance_vector BLOB")
+        for tool, ts, blob, backend, model_version, rel_blob in conn.execute(
+                "SELECT tool_name, ts, vector, backend, model_version,"
+                " relevance_vector FROM pulse_capsules"
                 " ORDER BY tool_name, ts, id"):
             vec = _unpack_pulse_vector(blob)
             if vec is not None:
                 capsules.setdefault(tool, []).append(
                     {"vector": vec, "ts": ts, "tool_name": str(tool),
                      "backend": backend,
-                     "model_version": model_version})
+                     "model_version": model_version,
+                     "relevance_vector": (
+                         _unpack_pulse_vector(rel_blob)
+                         if rel_blob else None)})
     except Exception:
         return shape
     finally:

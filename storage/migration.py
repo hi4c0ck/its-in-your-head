@@ -232,7 +232,8 @@ _CREATE_PULSE_CAPSULES_TABLE = """CREATE TABLE IF NOT EXISTS pulse_capsules (
     ts           REAL NOT NULL,
     vector       BLOB NOT NULL,
     backend      TEXT,
-    model_version TEXT
+    model_version TEXT,
+    relevance_vector BLOB
 )"""
 
 _CREATE_PULSE_CAPSULES_INDEX = (
