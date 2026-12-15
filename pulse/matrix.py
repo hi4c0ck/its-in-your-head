@@ -120,17 +120,19 @@ def _required(prototypes, attr: str, legacy: int) -> int:
 
 
 def _channel_gate(sim: float | None, threshold: float) -> float:
-    """Continuous channel gate in [0, 1].
+    """Channel gate in {0.0, 1.0} (2026-12-15: step function).
 
-    0 at/below the lane threshold (absence of channel evidence), rising
-    linearly to 1 at similarity 1. A HARD `sim >= threshold` include/exclude
-    made the old accumulation jump by a whole capsule the moment one crossed
-    the gate; this keeps the value continuous in the evidence itself.
+    Any capsule whose similarity crosses the threshold contributes a
+    full gate slice; below it contributes nothing. The earlier linear
+    gate ``(sim - thr) / (1 - thr)`` made mild frustration (sim just
+    above threshold) require 50 events while strong frustration needed
+    only 5 — counterintuitive for detection: the weaker signal was the
+    harder one to register. Step gate: intensity no longer scales the
+    count, only the FACT that it crossed the threshold does.
     """
     if sim is None:
         return 0.0
-    headroom = max(1e-6, 1.0 - float(threshold))
-    return max(0.0, min(1.0, (float(sim) - float(threshold)) / headroom))
+    return 1.0 if float(sim) >= float(threshold) else 0.0
 
 
 def _lane_weights(capsules, bank, threshold: float,
