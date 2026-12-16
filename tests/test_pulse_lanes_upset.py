@@ -80,6 +80,28 @@ def test_friction_lane_no_user_entry_below_tier():
     assert not [e for e in lanes["friction"] if e.get("upset")]
 
 
+def test_mood_only_opens_user_row():
+    """2026-12-16: sustained dissatisfaction (Mood M well above the 0.5
+    neutral) opens the friction-lane user row even when the immediate F'
+    has decayed -- the value is the mood-intensity ((M-0.5)*2)."""
+    # M=0.9 -> intensity 0.8, F'=0.189 (floored, as in the live session)
+    lanes = build_lanes(
+        _reg(), _Protos(),
+        upset={"value": 0.189, "tier": 0, "upset_turns": 0,
+               "mood": 0.9, "prognosis": None})
+    user = [e for e in lanes["friction"] if e.get("upset")]
+    assert len(user) == 1
+    assert user[0]["value"] == 0.8          # (0.9-0.5)*2
+    # M=0.531 (the live value) is barely above neutral -> intensity 0.062,
+    # floored F' 0.189 -> still under the 0.30 tier: honest "not enough
+    # sustained dissatisfaction yet", NOT a fake strong signal.
+    low = build_lanes(
+        _reg(), _Protos(),
+        upset={"value": 0.189, "tier": 0, "upset_turns": 0,
+               "mood": 0.531, "prognosis": None})
+    assert not [e for e in low["friction"] if e.get("upset")]
+
+
 def test_friction_lane_legacy_path_byte_untouched():
     """upset omitted (None) -> no user entry at all: the pre-
     accumulator lanes are unchanged (the owner's byte-identity rule)."""
