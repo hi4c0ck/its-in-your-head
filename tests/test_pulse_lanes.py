@@ -312,6 +312,51 @@ def test_value_decoupled_from_confidence():
     assert f["objective_hint"] < 0.4                     # never 'strong'
 
 
+def test_good_is_degraded_by_objective_friction():
+    """2026-12-16 health model: good = success - objective-friction.
+
+    The good bank is a self-mirror that saturates near 1.0, so without the
+    subtraction every active tool would read full good (useless). A tool
+    that is ALSO hitting objective failures reads less good; a clean tool
+    (no objective-friction bank) reads the full success baseline. The raw
+    success and the pressure are surfaced as sub-fields."""
+    reg = _FakeRegistry([_row("browser", 7)])
+    from pulse.matrix import _channel_value
+    now = 1_000_000.0
+    caps = [{"vector": [1.0, 0.0], "ts": now} for _ in range(8)]
+
+    # Clean: good bank only -> objective pressure is 0 -> value = success.
+    clean = _FakeProtos({"browser": {"good": [[1.0, 0.0]] * 3, "friction": [],
+                                     "objective_friction": []}})
+    cl = build_lanes(reg, clean, goal_vector=[1.0, 0.0],
+                     capsules_by_tool={"browser": caps}, now=now)["good"][0]
+    assert cl["value"] == _channel_value([1.0] * 8, 0.6) == 1.0
+    assert cl["objective_pressure"] is None          # no objective bank
+
+    # Failing on the SAME prompts: capsules match both the good and the
+    # objective-friction bank -> the pressure cancels the success baseline.
+    failing = _FakeProtos({"browser": {
+        "good": [[1.0, 0.0]] * 3, "friction": [],
+        "objective_friction": [[1.0, 0.0]] * 3}})
+    fl = build_lanes(reg, failing, goal_vector=[1.0, 0.0],
+                     capsules_by_tool={"browser": caps}, now=now)["good"][0]
+    expected = _channel_value([1.0] * 8, 0.6) - _channel_value([1.0] * 8, 0.4)
+    assert fl["value"] == round(max(0.0, min(1.0, expected)), 4) == 0.0
+    assert fl["good_success"] == 1.0                 # raw baseline preserved
+    assert fl["objective_pressure"] == 1.0
+
+    # Partial failure: a weaker objective-friction match degrades, not zeros.
+    partial = _FakeProtos({"browser": {
+        "good": [[1.0, 0.0]] * 3, "friction": [],
+        "objective_friction": [[0.6, 0.8]] * 3}})
+    pl = build_lanes(reg, partial, goal_vector=[1.0, 0.0],
+                     capsules_by_tool={"browser": caps}, now=now)["good"][0]
+    p_expected = (_channel_value([1.0] * 8, 0.6)
+                  - _channel_value([0.6] * 8, 0.4))
+    assert 0.0 < pl["value"] < 1.0
+    assert pl["value"] == round(max(0.0, min(1.0, p_expected)), 4)
+
+
 def test_good_friction_values_are_continuous_no_jumps():
     """P1 regression, re-framed for the 2026-12-15 channel curve.
 
