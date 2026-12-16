@@ -700,22 +700,15 @@ def build_lanes(registry, prototypes, session_state=None,
         # score) has NOT measured 0.00 — it has no reading at all. Rendering
         # that as 0.00 in the pane is a fabricated value. Keep None so the
         # tooltip says "no evidence" and the rank sinks below measured cells.
-        # 2026-12-16: GOOD = health = success MINUS objective-friction.
-        # The good bank is a self-mirror of the tool's own recent successful
-        # prompts, so its raw similarity saturates near 1.0 (tautological --
-        # "resembles your recent success" is always true). What actually
-        # discriminates a tool is whether it is ALSO hitting objective
-        # failures, so the good channel is the success baseline degraded by
-        # the objective-friction pressure: a tool that has been failing reads
-        # LESS good. user-friction stays its own independent channel.
-        obj_pressure = (_channel_value(
-            _capsule_sims(capsules, obj_scored), thr["friction"])
-            if (obj_scored and capsules) else 0.0)
-        good_success = (_channel_value(
+        # 2026-12-15: values are the perceptual channel curve of the
+        # per-capsule similarities (peak drives the low-mid; the sustained
+        # high-bar count gates the top tier 8-12). Good and user-friction
+        # each read their own channel; good = inverted logic (higher
+        # similarity = more progress bubbles). Honest absence preserved:
+        # None when the tool has no bank or no capsules to score.
+        good_value = (_channel_value(
             _capsule_sims(capsules, good_scored), thr["good"])
             if (good_scored and capsules) else None)
-        good_value = (round(max(0.0, min(1.0, good_success - obj_pressure)), 4)
-                      if good_success is not None else None)
         user_hint = (_channel_value(
             _capsule_sims(capsules, user_scored), thr["friction"])
             if (user_scored and capsules) else None)
@@ -726,12 +719,6 @@ def build_lanes(registry, prototypes, session_state=None,
             "state": _state(has_goal, len(good_supported), good_req),
             "support": _support(len(good_supported), good_req),
             "similarity": good_similarity,
-            # Health-model sub-fields: the raw success baseline (self-mirror,
-            # ~saturated) and the objective-friction pressure that degrades
-            # it -- value = success - objective_pressure (clamped to 0..1).
-            "good_success": good_success,
-            "objective_pressure": (round(obj_pressure, 4)
-                                   if obj_scored else None),
             "evidence_source": "good_prototypes" if good_count else "none",
         })
         user_value = _floor(strongest_similarity(goal_vector,
@@ -761,7 +748,9 @@ def build_lanes(registry, prototypes, session_state=None,
         # perceptual curve as the user channel, but capped at
         # PULSE_OBJ_HINT_CAP (3.6 bubbles) so a thin system-detected signal
         # can never out-read real user anger.
-        obj_hint = (round(min(obj_pressure, PULSE_OBJ_HINT_CAP), 4)
+        obj_acc = _channel_value(
+            _capsule_sims(capsules, obj_scored), thr["friction"])
+        obj_hint = (round(min(obj_acc, PULSE_OBJ_HINT_CAP), 4)
                     if (obj_scored and capsules) else None)
         friction_value = user_hint
         friction.append({
