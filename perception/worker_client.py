@@ -30,6 +30,7 @@ import sys
 import threading
 import time
 import uuid  # noqa: F401 — re-exported as _new_token for the registry/watchdog
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -937,6 +938,15 @@ class OnnxWorkerClient:
         self._degraded_at = 0.0
         self._last_failure: Tier1Failure | None = None
         self._ping: dict | None = None
+        # Bounded transition logging (2026-12-16 silent-flip incident: a live
+        # tier-1 -> tier-0 flip left ZERO log lines because the protocol-error
+        # path and the first-restart path were silent by design). These
+        # markers bound each log to its state transition / 60 s window, so
+        # the host log can diagnose the next flip without per-embed spam.
+        self._last_proto_err_log: float = 0.0
+        self._last_fastfail_log: float = 0.0
+        self._stderr_tail: "deque[str]" = deque(maxlen=8)
+        self._stderr_thread: threading.Thread | None = None
 
     # -- runtime / interpreter -------------------------------------------------
     def _runtime_available(self) -> bool:
@@ -1007,6 +1017,14 @@ class OnnxWorkerClient:
             # Best-effort: bind this worker to the process's KILL_ON_JOB_CLOSE
             # job so it is reaped even if the owner is hard-killed (taskkill).
             _attach_to_kill_job(self._proc)
+            # Drain the stderr pipe: an unread PIPE fills at ~64 KB and would
+            # wedge the worker on its next diagnostic write (silent stall ->
+            # timeout storm). Bounded: keep the last lines for failure logs.
+            if self._proc.stderr is not None:
+                self._stderr_tail.clear()
+                self._stderr_thread = threading.Thread(
+                    target=self._drain_stderr, daemon=True)
+                self._stderr_thread.start()
             # Reap stale workers: dead-owner orphans AND prior generations of
             # THIS long-lived owner (which never dies -> the old reaper never
             # fired). Then record this generation by its own pid. Finally a
@@ -1037,12 +1055,37 @@ class OnnxWorkerClient:
             raise Tier1Failure("protocol-error", f"ping not ok: {resp}")
         self._ping = resp
         self._degraded = False
+        logger.info("its-in-your-head: ONNX worker spawned pid=%s model_dir=%s",
+                    self._proc.pid, self.model_dir)
+
+    def _drain_stderr(self) -> None:
+        """Keep the stderr pipe drained; retain the tail for failure logs."""
+        proc = self._proc
+        err = proc.stderr if proc is not None else None
+        if err is None:
+            return
+        try:
+            for line in err:
+                line = line.rstrip()
+                if not line:
+                    continue
+                self._stderr_tail.append(line)
+                logger.debug("its-in-your-head: ONNX worker stderr: %s", line)
+        except Exception:
+            pass
+
+    def _stderr_snapshot(self) -> str:
+        tail = " | ".join(list(self._stderr_tail)[-3:])
+        return f" [stderr: {tail}]" if tail else ""
 
     def _alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
     def _kill(self) -> None:
         proc, self._proc = self._proc, None
+        # Stop the stderr drain for the dying generation (the thread's
+        # reader exits on pipe close; just drop the handle).
+        self._stderr_thread = None
         if proc is not None:
             try:
                 if proc.poll() is None:
@@ -1131,15 +1174,38 @@ class OnnxWorkerClient:
                         if time.monotonic() - self._degraded_at < \
                                 FAILURE_BACKOFF_S:
                             f = self._last_failure or Tier1Failure("worker-dead", "worker degraded")
+                            now_m = time.monotonic()
+                            if now_m - self._last_fastfail_log >= 60.0:
+                                self._last_fastfail_log = now_m
+                                left = FAILURE_BACKOFF_S - (now_m - self._degraded_at)
+                                logger.info(
+                                    "its-in-your-head: ONNX tier-0 fast-fail "
+                                    "(%s; backoff %.0fs left)%s",
+                                    f, left, self._stderr_snapshot())
                             return EmbedResult(ok=False, failure=f)
                         self._degraded = False
                         self._degraded_at = 0.0
                         self._restart_count = 0
+                        logger.info(
+                            "its-in-your-head: ONNX backoff expired; "
+                            "fresh spawn attempt")
                     self._spawn()
                 resp = self._call_raw(payload, timeout=timeout)
                 if "error" in resp:
                     f = Tier1Failure("protocol-error", str(resp["error"]))
                     self._last_failure = f
+                    # The worker is ALIVE and answered: a worker-internal
+                    # exception. Bounded log (first per 60 s window) — the
+                    # 2026-12-16 live flip went through exactly this silent
+                    # path and left zero log lines.
+                    now_m = time.monotonic()
+                    if now_m - self._last_proto_err_log >= 60.0:
+                        self._last_proto_err_log = now_m
+                        logger.warning(
+                            "its-in-your-head: ONNX worker alive but errored "
+                            "(pid=%s): %s%s",
+                            self._proc.pid if self._proc else "?",
+                            f, self._stderr_snapshot())
                     return EmbedResult(ok=False, failure=f)
                 self._last_failure = None
                 self._degraded = False
@@ -1163,6 +1229,9 @@ class OnnxWorkerClient:
                 self._kill()
                 if not self._degraded and self._restart_count < 1:
                     self._restart_count += 1
+                    logger.info(
+                        "its-in-your-head: ONNX worker %s (%s); auto-restart 1/1",
+                        kind, exc)
                     continue  # one automatic restart, then retry once
                 f = Tier1Failure(kind, f"{type(exc).__name__}: {exc}")
                 self._last_failure = f
@@ -1276,7 +1345,8 @@ def reset_shared_client() -> None:
                 _shared.shutdown()
             except Exception:
                 pass
-        _shared = None
+            logger.info("its-in-your-head: shared ONNX worker client reset")
+            _shared = None
 
 
 # ---------------------------------------------------------------------------
