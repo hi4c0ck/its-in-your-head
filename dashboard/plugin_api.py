@@ -1859,7 +1859,7 @@ _ANALYTICAL_TABLES = (
 )
 _ANALYTICAL_META_KEYS = (
     "reference_state", "upset_fstate", "upset_mood", "upset_mood_history",
-    "adaptation_stats",
+    "adaptation_stats", "upset_last_tool_turn",
 )
 
 

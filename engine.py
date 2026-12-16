@@ -19,6 +19,7 @@ gateway, top-level under tests.
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import struct
@@ -1120,6 +1121,55 @@ class Engine:
             logger.exception(
                 "its-in-your-head: pattern_affinity_history persist failed")
 
+    # -- restart survival: the previous-tool turn snapshot (2026-12-16) -- #
+    # "restart all" wipes the in-memory _last_turn_tools / _last_tool_turn_id
+    # / _last_tool_by_session — and with them the immediacy friction credit:
+    # the owner's next harsh message has no previous tools to blame.
+    # _upset_persist_state stamps this snapshot (derived identifiers only —
+    # C6) next to the fstate mirror; this restores it for the SAME session
+    # while it is fresh, so the credit survives the restart.
+    LAST_TOOL_TURN_TTL_S = 86400.0  # a 24h-old snapshot is no evidence
+
+    def _restore_last_tool_turn(self, session_id: str) -> None:
+        try:
+            _db, _mig = self._storage()
+            conn = _db.connect()
+        except Exception:
+            return
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?",
+                ("upset_last_tool_turn",)).fetchone()
+        except Exception:
+            row = None
+        finally:
+            conn.close()
+        if not row or not row[0]:
+            return
+        try:
+            snap = json.loads(row[0])
+            tools = [str(t) for t in (snap.get("tools") or [])
+                     if isinstance(t, str) and t][:16]
+            if not tools:
+                return
+            if str(snap.get("session_id") or "local") != session_id:
+                return  # another session's snapshot: never cross-blame
+            ts = snap.get("ts")
+            if not isinstance(ts, (int, float)) or ts <= 0:
+                return
+            age = time.time() - float(ts)
+            if age < -self.LAST_TOOL_TURN_TTL_S:
+                return  # future stamp (clock skew): no evidence
+            if age > self.LAST_TOOL_TURN_TTL_S:
+                return  # stale: that conversation is over
+            self._last_tool_turn_id = (str(snap["turn_id"])
+                                        if snap.get("turn_id") else None)
+            self._last_turn_tools = tools
+            self._last_tool_by_session[session_id] = tools[-1]
+        except Exception:
+            logger.exception(
+                "its-in-your-head: last-tool-turn restore failed")
+
     # -- Lane C: LLM-response rupture friction (2026-12-14) ---------------- #
     def _arm_rupture_watch(self, ev: dict, prev_tools, prev_turn_id) -> None:
         """Snapshot the previous tool turn when the incoming user turn is
@@ -1356,6 +1406,14 @@ class Engine:
         text = ev.get("user_message") or ""
         if not isinstance(text, str) or not text:
             return
+        # 2026-12-16 (owner "restart all"): the previous-tool snapshot is
+        # in-memory only — after a restart the immediacy friction credit
+        # and the mirror stamp writes would see NOTHING. Restore it from
+        # the DB before anything below reads or stamps it (fault-isolated:
+        # a failed restore simply skips, the credit degrades to pre-
+        # restart behavior).
+        if not self._last_turn_tools:
+            self._restore_last_tool_turn(str(ev.get("session_id") or "local"))
         # D5: a short GOOD reaction (the feedback table's one retained
         # job — the existing MAX_WORDS-gated detector, not a new one)
         # hard-resets this session's F' to 0 ("no friction NOW"). M is
@@ -1399,10 +1457,20 @@ class Engine:
                 # harsh user reaction (anchor score over the rupture-arm
                 # threshold) credits the PREVIOUS turn's tools with USER
                 # friction in the prompt domain — same vector/guardrail
-                # as rupture; banks persist at batch end.
+                # as rupture; banks persist at batch end. (The previous-
+                # tool snapshot was re-armed from the DB at the top of
+                # _on_user_turn for the restart case — 2026-12-16.)
                 if _score >= _pulse_upset.UPSET_IMMEDIACY_THRESHOLD and self._last_turn_tools:
                     _vec = self._lookup_prompt_vector(
                         self._last_tool_turn_id)
+                    if _vec is None:
+                        # A restart also wiped the in-memory per-turn
+                        # prompt vectors. The persisted GOAL vector
+                        # (restored at hydration; same prompt domain,
+                        # same provenance guardrail) stands in for the
+                        # previous turn's prompt — the credit must
+                        # survive "restart all".
+                        _vec = self._goal_vector
                     if _vec:
                         _prov = (space.get("id") or self._backend_name,
                                  space.get("model_version"))
@@ -1410,6 +1478,11 @@ class Engine:
                             self.protos.record_feedback(
                                 _tool, list(_vec), text,
                                 provenance=_prov, label="friction")
+                        # A restart eats a pending in-memory bank before
+                        # the batch-end flush: persist the dirty
+                        # prototypes NOW so this user-friction credit
+                        # survives the owner's restart habit.
+                        self._persist_dirty_prototypes()
         except Exception:
             logger.exception(
                 "its-in-your-head: engine good-reset feed failed")
@@ -1603,6 +1676,25 @@ class Engine:
                 conn, ts=ev.get("ts"), session_id=ev.get("session_id"))
         except Exception:
             logger.exception("its-in-your-head: upset fstate mirror failed")
+        try:
+            # 2026-12-16 (owner "restart all"): stamp the previous tool
+            # turn's snapshot next to the fstate mirror so the immediacy
+            # friction credit re-arms after a restart wipes the in-memory
+            # _last_turn_tools. Derived identifiers only (tool names + the
+            # turn id + a timestamp + session id) — no raw text (C6).
+            # Fault-isolated like the mirror itself.
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                ("upset_last_tool_turn", json.dumps({
+                    "ts": ev.get("ts"),
+                    "session_id": ev.get("session_id"),
+                    "turn_id": self._last_tool_turn_id,
+                    "tools": list(self._last_turn_tools)[:16],
+                })))
+            conn.commit()
+        except Exception:
+            logger.exception(
+                "its-in-your-head: last-tool-turn mirror write failed")
         finally:
             conn.close()
 

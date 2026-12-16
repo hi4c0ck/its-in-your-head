@@ -270,4 +270,94 @@ def test_separate_process_goal_vector_is_deterministic(tmp_path):
             "SELECT vector FROM pulse_goal WHERE id = 1").fetchone()[0]
     finally:
         conn.close()
+
+
+def test_immediacy_friction_credit_survives_restart(agent_env, monkeypatch):
+    """2026-12-16 (owner "restart all"): a harsh user message credits the
+    PREVIOUS tool turn's tools with USER friction; the credit AND the
+    snapshot that re-arms it must survive a process restart (in-memory
+    wipe) — the ``upset_last_tool_turn`` mirror stamp + the persisted
+    goal vector carry it across. A restart must not kill the plugin's
+    friction channel."""
+    eng, db = agent_env
+    now = time.time()
+    harsh = "anger marker: you keep sending me the same junk"
+
+    def _fake_score(text, backend, backend_name=None):
+        # Deterministic stand-in for the anchor score: only the harsh
+        # message clears the immediacy threshold (0.40).
+        return 0.8 if (isinstance(text, str)
+                       and "anger marker" in text) else 0.0
+
+    monkeypatch.setattr(eng.upset, "score_reasoning", _fake_score)
+
+    def _user_friction_rows():
+        conn = sqlite3.connect(str(db))
+        try:
+            return conn.execute(
+                "SELECT COUNT(*) FROM pulse_prototypes"
+                " WHERE bank = 'friction' AND tool_name = 'terminal'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+
+    # -- the pre-restart process: one tool turn, then a harsh message --
+    eng.on_events([
+        {"type": "user_turn", "ts": now, "user_message": _PROMPT,
+         "session_id": "s1"},
+        {"type": "tool_start", "tool_name": "terminal", "ts": now,
+         "turn_id": "t1"},
+        {"type": "tool_end", "tool_name": "terminal", "status": "ok",
+         "duration_ms": 10, "ts": now + 0.1, "turn_id": "t1"},
+    ])
+    eng.on_events([
+        {"type": "user_turn", "ts": now + 1.0, "user_message": harsh,
+         "session_id": "s1"},
+    ])
+    assert _user_friction_rows() >= 1   # the credit fired pre-restart
+    # the mirror stamp (identifiers only — no raw text) landed in meta:
+    conn = sqlite3.connect(str(db))
+    try:
+        snap = conn.execute(
+            "SELECT value FROM meta WHERE key = 'upset_last_tool_turn'"
+        ).fetchone()
+        assert snap and "terminal" in snap[0] and "s1" in snap[0]
+    finally:
+        conn.close()
+    pre = _user_friction_rows()
+
+    # -- "restart all": a FRESH engine instance against the same DB --
+    engine._engine = None
+    eng2 = engine.get_engine()
+    monkeypatch.setattr(eng2.upset, "score_reasoning", _fake_score)
+    assert not eng2._last_turn_tools  # the in-memory wipe
+    eng2.on_events([
+        {"type": "user_turn", "ts": now + 2.0, "user_message": harsh,
+         "session_id": "s1"},
+    ])
+    # the DB stamp re-armed the snapshot for the SAME session:
+    assert eng2._last_turn_tools == ["terminal"]
+    # and the credit fired again — the persisted goal vector stands in
+    # for the wiped per-turn prompt vector:
+    assert _user_friction_rows() > pre
+
+
+def test_separate_process_goal_vector_is_deterministic(tmp_path):
+    """Same prompt + tier-0 sketch -> identical goal vector in a fresh
+    process (the bridge carries numbers, not model state)."""
+    db = tmp_path / "det.db"
+    _run_fixture("pulse_agent_process.py", db)
+    conn = sqlite3.connect(str(db))
+    try:
+        v1 = conn.execute(
+            "SELECT vector FROM pulse_goal WHERE id = 1").fetchone()[0]
+    finally:
+        conn.close()
+    _run_fixture("pulse_agent_process.py", db)
+    conn = sqlite3.connect(str(db))
+    try:
+        v2 = conn.execute(
+            "SELECT vector FROM pulse_goal WHERE id = 1").fetchone()[0]
+    finally:
+        conn.close()
     assert v1 == v2 and len(v1) > 0

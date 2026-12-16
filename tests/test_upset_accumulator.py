@@ -397,12 +397,12 @@ def test_fstate_ttl_settles_but_mood_survives():
     st = acc._sessions["s1"]
     acc._step(st, 1.0)
     # write the mirror at ts=100: a FRESH read sees the live window
-    # (F'=1.0), a STALE read (past the TTL) settles to neutral
+    # (F'=1.0), a STALE read (past the MIRROR cap) settles to neutral
     acc.persist_state(conn, ts=100.0, session_id="s1")
     fresh = UpsetAccumulator.read_state(conn, now=100.0)
     assert fresh is not None
     assert fresh["value"] == pytest.approx(1.0)
-    stale_now = 100.0 + _upset.SESSION_TTL_S + 1.0
+    stale_now = 100.0 + _upset.FSTATE_MIRROR_TTL_S + 1.0
     block = UpsetAccumulator.read_state(conn, now=stale_now)
     assert block is not None
     assert block["value"] == 0.0          # the stale mirror settles
@@ -410,6 +410,32 @@ def test_fstate_ttl_settles_but_mood_survives():
     assert block["upset_turns"] == 0
     # the slow mood M (written with the mirror) still surfaces
     assert block["mood"] == pytest.approx(acc.M, abs=1e-3)
+
+
+def test_fstate_mirror_survives_the_conversation_gap():
+    # 2026-12-16 (owner: "the tier holds until I close it"): the DASHBOARD
+    # read gate is the 6h MIRROR cap, NOT the in-memory SESSION_TTL_S.
+    # A mirror stamped 5h ago (long past the old 600s gate, well inside
+    # the cap) still reads LIVE — the pane's friction outlives the old
+    # settle window and "restart all" gaps, and settles only on a
+    # CLEARED write (close / good-reset) or 6h of total silence.
+    conn = _meta_conn()
+    acc = _acc()
+    acc._session("s1", 100.0)
+    st = acc._sessions["s1"]
+    acc._step(st, 1.0)
+    acc.persist_state(conn, ts=100.0, session_id="s1")
+    gap_now = 100.0 + 5 * 3600.0  # 5h: past SESSION_TTL_S, inside the cap
+    block = UpsetAccumulator.read_state(conn, now=gap_now)
+    assert block is not None
+    assert block["value"] == pytest.approx(1.0)  # the tier HOLDS
+    assert block["tier"] == 2                    # F'=1.0 -> glitch tier
+    # an explicit close settles it immediately, regardless of age
+    acc.close_session("s1", conn)
+    settled = UpsetAccumulator.read_state(conn, now=gap_now + 1.0)
+    assert settled is not None
+    assert settled["value"] == 0.0
+    assert settled["tier"] == 0
 
 
 def test_fstate_close_writes_cleared_mirror():

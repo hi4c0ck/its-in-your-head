@@ -109,6 +109,19 @@ _MAX_SESSIONS = 16
 # (the scored window, the upset-turn count, a timestamp) — never raw text.
 FSTATE_KEY = "upset_fstate"
 
+# 2026-12-16 (owner: "the tier holds until I close it"): the DASHBOARD
+# read gate is decoupled from the in-memory SESSION_TTL_S. While the
+# session is alive the engine stamps the mirror's ts on every user
+# message (immediacy feed) and every finalized reasoning turn, so a
+# live mirror keeps its tier across the whole conversation AND across
+# "restart all" (the mirror is the only thing that survives the
+# restart). It settles ONLY on an explicit off-switch (a CLEARED
+# window written by the D5 good-reset release or the session close) or
+# when the session is truly abandoned: this hard cap bounds total
+# SILENCE (no engine stamps) — a stale mirror still never shows stuck
+# friction forever.
+FSTATE_MIRROR_TTL_S = 21600.0  # 6h of total silence = settled
+
 
 def prognosis_from_history(history) -> dict | None:
     """The D6 read-time forecast as a module function (shared by the
@@ -576,11 +589,13 @@ class UpsetAccumulator:
         block from the persisted mirror + M + history (the isolated
         dashboard has no live engine, so this is how it sees F').
 
-        TTL-gated: a fstate older than SESSION_TTL_S reads as SETTLED
-        (value 0.0 / tier 0) while M + the prognosis are still surfaced —
-        a stale mirror never shows stuck friction. A corrupt/missing
-        mirror degrades to the mood-only block; any storage fault returns
-        None (the caller serves the documented neutral shape)."""
+        TTL-gated by the MIRROR cap (FSTATE_MIRROR_TTL_S, owner
+        2026-12-16: the tier holds across the conversation + restarts
+        while the session stamps the mirror; it settles on a CLEARED
+        write or after 6h of total silence) — a mirror that old never
+        shows stuck friction. A corrupt/missing
+        mirror degrades to the mood-only block; any storage fault
+        returns None (the caller serves the documented neutral shape)."""
         if conn is None:
             return None
         try:
@@ -602,7 +617,7 @@ class UpsetAccumulator:
         if frow and frow[0]:
             try:
                 fs = json.loads(frow[0])
-                if now_ts - float(fs.get("ts") or 0.0) <= SESSION_TTL_S:
+                if now_ts - float(fs.get("ts") or 0.0) <= FSTATE_MIRROR_TTL_S:
                     window = [float(s) for s in (fs.get("window") or [])]
                     turns = int(fs.get("upset_turns") or 0)
                     raw_tool = fs.get("last_tool")
