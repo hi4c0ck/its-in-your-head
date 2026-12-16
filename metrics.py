@@ -354,16 +354,20 @@ def _worker_main() -> None:
         # blocking queue operation ever runs under the barrier lock, so
         # flush() can always acquire it.
         batch: list = []
-        with _state_cv:
+        # Bind the condition LOCALLY: a module reload swapping the
+        # global _state_cv mid-wait would otherwise make cv.wait run
+        # on the new, unacquired lock (RuntimeError in teardown).
+        cv = _state_cv
+        with cv:
             while not _items and not _shutdown.is_set():
-                _state_cv.wait(timeout=QUEUE_GET_TIMEOUT)
+                cv.wait(timeout=QUEUE_GET_TIMEOUT)
             if _shutdown.is_set() and not _items:
                 break
             while _items and len(batch) < BATCH_MAX:
                 batch.append(_items.popleft())
                 _in_flight_events += 1
             if batch:
-                _state_cv.notify_all()
+                cv.notify_all()
         if not batch:
             continue
         try:
@@ -499,7 +503,8 @@ def flush(timeout: float = 3.0) -> FlushResult:
       calls flush(), so there is no self-deadlock.
     """
     deadline = time.monotonic() + timeout
-    with _state_cv:
+    cv = _state_cv
+    with cv:
         failed_at_entry = _failed_events
         dropped_at_entry = sum(_dropped.values())
         rejected_at_entry = sum(_rejected.values())
@@ -537,7 +542,7 @@ def flush(timeout: float = 3.0) -> FlushResult:
                     dropped=dropped, rejected=rejected)
             # Short wait slice (enqueue/worker notify on state changes, but
             # re-poll on every wakeup to stay correct regardless).
-            _state_cv.wait(timeout=min(remaining, 0.02))
+            cv.wait(timeout=min(remaining, 0.02))
 
 
 def start_worker() -> None:

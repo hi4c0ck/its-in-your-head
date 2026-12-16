@@ -777,6 +777,52 @@ def resolve_model_dir(model_dir: str | Path | None = None) -> Path:
     return resolve_data_root() / "models" / _safe_model_dirname(_MODEL_ID_FOR_DIR)
 
 
+def _pm_env_scan_homes() -> list[Path]:
+    homes: list[Path] = []
+    env_home = os.environ.get("HERMES_HOME")
+    if env_home:
+        homes.append(Path(env_home))
+    try:
+        from hermes_constants import get_hermes_home
+        home = get_hermes_home()
+        if home:
+            homes.append(Path(home))
+    except Exception:
+        pass
+    out: list[Path] = []
+    for h in homes:
+        if h not in out:
+            out.append(h)
+    return out
+
+
+def _scan_pm_env_interpreter(homes=None) -> str | None:
+    """Last-resort PM-env interpreter scan (read-only existence check).
+
+    The multiplexed gateway's background worker thread carries no
+    profile home context, so ``pm.environment_python`` resolves
+    against the DEFAULT home and misses an env provisioned under a
+    named profile (``<home>/profiles/<profile>/environments/...``)
+    -- every Tier-1 encode then silently fell back to Tier-0 (live
+    signature: capsules stamped ``tier-1-onnx`` at sketch dim 256,
+    no worker ever spawned). Scan the known PM layouts under the
+    candidate homes; first existing interpreter wins. Returns None
+    when nothing is provisioned anywhere scanned.
+    """
+    patterns = (
+        f"environments/{PM_ENV_NAME}/*/venv/Scripts/python.exe",
+        f"environments/{PM_ENV_NAME}/*/venv/bin/python",
+        f"profiles/*/environments/{PM_ENV_NAME}/*/venv/Scripts/python.exe",
+        f"profiles/*/environments/{PM_ENV_NAME}/*/venv/bin/python",
+    )
+    for home in (homes if homes is not None else _pm_env_scan_homes()):
+        for pat in patterns:
+            for cand in sorted(Path(home).glob(pat)):
+                if cand.is_file():
+                    return str(cand)
+    return None
+
+
 def load_manifest(manifest_path: str | Path | None = None) -> dict:
     return json.loads(Path(manifest_path or MANIFEST_PATH).read_text(encoding="utf-8"))
 
@@ -926,9 +972,15 @@ class OnnxWorkerClient:
                 "runtime-unavailable",
                 f"PM env read failed: {type(exc).__name__}: {exc}") from exc
         if python is None:
-            raise Tier1Failure(
-                "runtime-unavailable",
-                "PM env not provisioned; run /mirror engine enable")
+            # Home-context miss (multiplexed gateway worker thread):
+            # pm resolved against the default home while the env was
+            # provisioned under a named profile. Read-only layout
+            # scan before degrading (see _scan_pm_env_interpreter).
+            python = _scan_pm_env_interpreter()
+            if python is None:
+                raise Tier1Failure(
+                    "runtime-unavailable",
+                    "PM env not provisioned; run /mirror engine enable")
         if not Path(str(python)).is_file():
             raise Tier1Failure("runtime-unavailable", f"PM env interpreter not found: {python}")
         self.interpreter = str(python)

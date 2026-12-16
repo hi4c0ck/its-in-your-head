@@ -170,7 +170,11 @@ def _client(tmp_path: Path, pm_fake, timeout_s: float = 5):
                             pm_module=pm_fake)
 
 
-def test_encode_degrades_when_env_not_provisioned(tmp_path):
+def test_encode_degrades_when_env_not_provisioned(tmp_path, monkeypatch):
+    # No pm hit AND no provisioned env anywhere in the layout scan
+    # (stubbed: this dev machine may have a real profile env).
+    monkeypatch.setattr(worker_client, "_scan_pm_env_interpreter",
+                        lambda homes=None: None)
     pm_fake = _FakePm(python=None)
     c = _client(tmp_path, pm_fake)
     res = c.embed(["hello"])
@@ -179,6 +183,32 @@ def test_encode_degrades_when_env_not_provisioned(tmp_path):
     assert "not provisioned" in res.failure.detail
     assert pm_fake.ensure_calls == 0
     assert pm_fake.lookup_calls == 1
+
+
+def test_pm_lookup_miss_scans_profile_env_layout(tmp_path):
+    """Gateway worker threads carry no profile home context, so the pm
+    lookup misses an env provisioned under a named profile; the
+    read-only layout scan must find it (live: tier-1 capsules at
+    sketch dim, no worker ever spawned)."""
+    interp = (tmp_path / "profiles" / "plugin-studio" / "environments"
+              / worker_client.PM_ENV_NAME / "gen-x" / "venv" / "Scripts"
+              / "python.exe")
+    interp.parent.mkdir(parents=True)
+    interp.write_bytes(b"")
+    found = worker_client._scan_pm_env_interpreter(homes=[tmp_path])
+    assert found == str(interp)
+
+
+def test_resolve_interpreter_uses_scan_when_pm_misses(tmp_path, monkeypatch):
+    interp = (tmp_path / "profiles" / "plugin-studio" / "environments"
+              / worker_client.PM_ENV_NAME / "gen-x" / "venv" / "Scripts"
+              / "python.exe")
+    interp.parent.mkdir(parents=True)
+    interp.write_bytes(b"")
+    monkeypatch.setattr(worker_client, "_scan_pm_env_interpreter",
+                        lambda homes=None: str(interp))
+    c = _client(tmp_path, _FakePm(python=None))
+    assert c._resolve_interpreter() == str(interp)
 
 
 def test_encode_degrades_when_selection_record_corrupt(tmp_path):

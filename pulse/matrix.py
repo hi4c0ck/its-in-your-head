@@ -29,7 +29,6 @@ for older consumers; new consumers must read per-cell state.
 """
 from __future__ import annotations
 
-import math
 import time
 
 from .prototypes import cosine, strongest_similarity
@@ -43,29 +42,6 @@ from .velocity import PULSE_VELOCITY_WINDOW_S
 
 # C4 thresholds (pulse.thresholds.*); S1 settings defaults.
 DEFAULT_THRESHOLDS = {"goal": 0.8, "good": 0.6, "friction": 0.4}
-
-# P2 accumulate model: GOOD/FRICTION value is a 0-baseline call-accumulation,
-# now TIME-DECAYED and SMOOTH. Each channel-matched capsule contributes a
-# continuous evidence weight (linear gate from the lane threshold up to
-# similarity 1) times a recency weight exp(-ln2 * age / PULSE_VALUE_HALF_LIFE_S)
-# that halves every half-life; the value is a SATURATING sum over the count
-# half-life ``1 - exp(-weighted / PULSE_ACCUM_HALF_LIFE)`` (3 effective calls
-# -> 0.31, 6 -> 0.53, 12 -> 0.78). Both gates are continuous, so the value
-# moves in bounded steps instead of jumping when one capsule crosses a hard
-# similarity threshold ("EMA movement preserved, no jumps" in the plan).
-# No bank / no channel evidence -> 0.0. This is a DATA decay clock (capsule
-# ts + request now), not a per-tool stateful clock: the pattern layer stays
-# pure + stateless. CONCRETE METRIC: an evidence weight halves every
-# PULSE_VALUE_HALF_LIFE_S -- 1h means 0.98 -> 0.49 after an hour, 0.25 after
-# two, ~0 after five. VALUE and CONFIDENCE stay decoupled.
-PULSE_VALUE_HALF_LIFE_S = 3600
-# Kept for the legacy saturation shape / call sites that still read a count
-# half-life (n=3 -> 0.31, n=6 -> 0.53 at 8). The time-decay above supersedes
-# it for the display value; this stays as the count-scale reference.
-PULSE_ACCUM_HALF_LIFE = 4  # 2026-12-15: lowered from 8 — with the
-    # linear gate and friction threshold 0.40, the old value of 8
-    # required ~50 mild-friction events to cross the 0.40 lane gate.
-    # 4 compresses: 0.40→15, 0.53→8, 0.80→3 events.
 
 # P2 balancer: a thin evidence bank must not reach "strong" via recency volume.
 # The objective-friction bank is a thin, SYSTEM-DETECTED signal (~1-2 samples),
@@ -201,73 +177,6 @@ def _required(prototypes, attr: str, legacy: int) -> int:
     except (TypeError, ValueError):
         return max(1, int(legacy))
 
-
-def _channel_gate(sim: float | None, threshold: float) -> float:
-    """Continuous channel gate in [0, 1].
-
-    0 at/below the lane threshold, rising linearly to 1 at similarity 1.
-    (2026-12-15: reverted from step gate — the step made sim=0.40
-    (minimum of the friction zone) contribute a full gate slice,
-    giving medium lane load at the zone floor. Linear preserves the
-    correct direction: mild anger = more events, extreme anger = fewer,
-    just with PULSE_ACCUM_HALF_LIFE=4 compressing the numbers.)
-    """
-    if sim is None:
-        return 0.0
-    headroom = max(1e-6, 1.0 - float(threshold))
-    return max(0.0, min(1.0, (float(sim) - float(threshold)) / headroom))
-
-
-def _lane_weights(capsules, bank, threshold: float,
-                  now: float | None = None) -> float:
-    """Raw evidence weight for one channel (the input to saturation).
-
-    Continuous channel gate (0 at/below threshold -> 1 at similarity 1)
-    times the capsule's recency weight. Shared by the single-channel
-    accumulation and by the GOOD/FRICTION budget split so both use the exact
-    same evidence calculation.
-    """
-    if not bank:
-        return 0.0
-    weighted = 0.0
-    for capsule in capsules:
-        # Lane C/G2 (2026-12-14): score the prompt-domain relevance
-        # vector when the engine attached one (banks are prompt-domain;
-        # the capsule operation vector is a different text domain and
-        # pinned lane values near the floor). Fallback: operation vector.
-        vector = None
-        if isinstance(capsule, dict):
-            vector = capsule.get("relevance_vector") or capsule.get("vector")
-        if not vector:
-            continue
-        gate = _channel_gate(strongest_similarity(vector, bank), threshold)
-        if gate <= 0.0:
-            continue
-        if now is None:
-            weighted += gate
-        else:
-            ts = capsule.get("ts")
-            age = max(0.0, float(now) - float(ts)) if ts is not None else 0.0
-            hl = max(1.0, float(PULSE_VALUE_HALF_LIFE_S))
-            weighted += gate * math.exp(-math.log(2.0) * age / hl)
-    return weighted
-
-
-def _lane_accumulation(capsules, bank, threshold: float, half_life: int,
-                       now: float | None = None) -> float:
-    """P2 channel-gated call-accumulation: SMOOTH, time-decayed, 0-baseline.
-
-    Saturating accumulation ``1 - exp(-weight / half_life)`` of the evidence
-    from :func:`_lane_weights` — 3 effective calls -> 0.31, 6 -> 0.53,
-    12 -> 0.78, matching the documented P2 metric. Kept as the single-channel
-    helper (used by the objective hint); GOOD/USER-FRICTION share a budget in
-    build_lanes and derive their values from the same weights.
-    """
-    weighted = _lane_weights(capsules, bank, threshold, now)
-    if weighted <= 0.0:
-        return 0.0
-    return round(min(1.0, 1.0 - math.exp(
-        -weighted / max(1.0, float(half_life)))), 4)
 
 # -- v8 vector-space compatibility gate (single authoritative path) ---- #
 # Two embedding spaces never compare: a goal vector from encoder A
