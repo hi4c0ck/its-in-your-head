@@ -1,0 +1,1341 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>Skill audit — plugin-studio</title>
+<style>
+:root { --bg:#0d1117; --card:#151b26; --line:#26324a; --fg:#dce6f7; --muted:#8fa3c8; --accent:#35c8ff; --mark:#1d4d2b; --markfg:#b9f6c9; --warn:#ffb454; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; padding:24px; }
+h1 { font-size:24px; margin:0 0 4px; color:var(--accent); }
+h2 { font-size:17px; margin:28px 0 10px; border-bottom:1px solid var(--line); padding-bottom:6px; }
+h3 { font-size:14px; color:var(--muted); margin:0 0 8px; font-weight:normal; }
+h4 { margin:0 0 4px; color:var(--accent); font-size:12px; }
+.small { font-size:11px; color:var(--muted); }
+.mono { font-family:inherit; }
+input { width:100%; padding:10px 12px; background:#0a0f18; color:var(--fg); border:1px solid var(--line); border-radius:6px; margin:12px 0 16px; }
+.stats { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0 18px; }
+.stat { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px 12px; }
+.stat b { color:var(--accent); font-size:18px; }
+.badge { font-size:10px; border-radius:4px; padding:2px 6px; margin:0 6px; white-space:nowrap; }
+.mine-badge { background:#123d24; color:#8ff0aa; border:1px solid #2e7d46; }
+.other-badge { background:#3a2a10; color:var(--warn); border:1px solid #7a5420; }
+.note { color:var(--warn); margin:6px 0 10px; }
+mark.mine { background:var(--mark); color:var(--markfg); border-radius:2px; padding:0 1px; }
+.doc { background:var(--card); border:1px solid var(--line); border-radius:6px; margin:8px 0; overflow:hidden; }
+.doc summary { cursor:pointer; padding:10px 12px; color:var(--fg); }
+.doc pre { margin:0; padding:12px; overflow:auto; max-height:560px; border-top:1px solid var(--line); background:#0a0f18; }
+.snip { background:var(--card); border-left:3px solid var(--accent); padding:8px 12px; margin:8px 0; }
+.snip pre { white-space:pre-wrap; margin:0; color:var(--muted); max-height:260px; overflow:auto; }
+table { border-collapse:collapse; width:100%; background:var(--card); }
+th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--accent); position:sticky; top:0; background:var(--card); }
+td:first-child { white-space:nowrap; color:var(--fg); }
+td:nth-child(3) { color:var(--muted); }
+button { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:6px 10px; cursor:pointer; margin-right:6px; }
+</style></head><body>
+<h1>Skill audit — plugin-studio profile</h1>
+<h3>Generated 2026-11-17 19:36:57 from the actual files on disk. Green = text I authored that is still present; amber = recently changed but not authored by me.</h3>
+<div class="stats">
+<div class="stat">installed skills <b>92</b></div>
+<div class="stat">files I changed <b>3</b></div>
+<div class="stat">authored snippets still present <b>4</b></div>
+<div class="stat">drift panels <b>2</b></div>
+</div>
+<button onclick="document.querySelectorAll('.doc').forEach(d=>d.open=true)">expand all</button>
+<button onclick="document.querySelectorAll('.doc').forEach(d=>d.open=false)">collapse all</button>
+<input id="q" placeholder="filter everything by file name, skill name, description, or text…">
+<h2>1. Exactly what I wrote (still present)</h2>
+<div class="snip filterable" data-text="references/pulse-lane-layout-flight.md## perceptibility is part of correctness (compact-strip tuning)
+a flight that is mathematically correct can still be invisible: a 4x12px, 450ms
+climb across ~70px reads as flicker in the compact strip, and the owner sees
+&quot;values changing but no bubbles coming from bottom&quot;. do not debug the animation
+math first — extract the exact production helpers into a scratch html (constants +
+`pulsebubbleflight` + `pulsebubblepath` + `pulsetravelsteps/keframes` block) and
+scrub with `getanimations()` to prove the climb. if the climb is real, tune
+size/timing, not routing: current build uses a 4x16px sprite (four 4px cells),
+650ms travel / 200ms stamp, and `pulse_spawn_space = 16`.
+coupled edit list: sprite `height` + cell count in the `pulselanes` sprite
+children, `pulsebubbleflight`&#x27;s `-spriteheight` top offset, `pulse_spawn_space`,
+`bubble_travel_ms`/`bubble_arrival_ms`, the timing-range + geometry pins in
+`test_desktop_bubble.mjs`, and the copied header/constants/sprite in
+`desktop/pulse-bubble-sample.html` (the harness drifts stale easily — its old
+450/150 values can make a fixed bug look unfixed). verify with
+`node --input-type=module --check &lt; desktop/plugin.js` + the bubble test, then
+resync the installed copy and `touch` it for the pane watcher."><h4>references/pulse-lane-layout-flight.md</h4><pre>## Perceptibility is part of correctness (compact-strip tuning)
+A flight that is mathematically correct can still be invisible: a 4x12px, 450ms
+climb across ~70px reads as flicker in the compact strip, and the owner sees
+&quot;values changing but no bubbles coming from bottom&quot;. Do NOT debug the animation
+math first — extract the exact production helpers into a scratch HTML (constants +
+`pulseBubbleFlight` + `pulseBubblePath` + `pulseTravelSteps/Keframes` block) and
+scrub with `getAnimations()` to prove the climb. If the climb is real, tune
+size/timing, not routing: current build uses a 4x16px sprite (four 4px cells),
+650ms travel / 200ms stamp, and `PULSE_SPAWN_SPACE = 16`.
+Coupled edit list: sprite `height` + cell count in the `PulseLanes` sprite
+children, `pulseBubbleFlight`&#x27;s `-spriteHeight` top offset, `PULSE_SPAWN_SPACE`,
+`BUBBLE_TRAVEL_MS`/`BUBBLE_ARRIVAL_MS`, the timing-range + geometry pins in
+`test_desktop_bubble.mjs`, and the copied header/constants/sprite in
+`desktop/pulse-bubble-sample.html` (the harness drifts stale easily — its old
+450/150 values can make a fixed bug look unfixed). Verify with
+`node --input-type=module --check &lt; desktop/plugin.js` + the bubble test, then
+resync the installed copy and `touch` it for the pane watcher.</pre></div><div class="snip filterable" data-text="references/pulse-lane-layout-flight.md## user-upset friction attribution (`last_tool`, owner choice (a))
+the d1-d6 `upsetaccumulator` already narrates user upset from llm reasoning
+and the friction lane already adds a tier-gated pseudo-entry from f&#x27;. the
+owner chose (a): attribute that pseudo-entry to the tool active when the
+reasoning arrived — not the global `user` pseudo-row (c). `engine` tracks
+`_last_tool_by_session` on `tool_start`, passes it to
+`on_reasoning_seg(last_tool=...)`, the accumulator records it per turn and
+persists `last_tool` in `upset_fstate`; `build_lanes` uses it as the pseudo
+entry&#x27;s `tool_name`, falling back to `&quot;user&quot;` for legacy mirrors. never
+add it to the keyword-labeled user bank or the capped objective hint.
+
+
+`dominantlanefor(toolname, rawlanes, capnow)` decides where a tool&#x27;s activity
+whoop-up sprite lands. it prefers the tool&#x27;s most-prominent semantic lane
+(goal/good/friction — the smallest visible row among the positive-value lanes,
+gated on `pulseentryvalue(lane[i]) &gt; 0`); `live` is the fallback when no
+semantic lane carries a positive value. why: routing every whoop-up to `live`
+is the &quot;all in one column&quot; bug that starves goal/good/friction —
+semantic-preference keeps those lanes alive.
+- **a whoop-up must not land on a 0.00 cell (v0.1.19).** after the p2 balancer
+  (support-gated ceiling, see `pulse-bridge-domain-notes.md`), an empty/thin good
+  or friction bank reads 0.0, so each semantic lane is a landing candidate only
+  when its value is positive; a 0.00 good/friction cell is skipped and the
+  whoop-up falls through to the next positive lane, or live when none is
+  positive. why: a bubble landing on a 0.00 cell reads as &quot;nothing happened&quot; yet
+  animates as if something did — the owner flagged &quot;bubbles in good/friction
+  clearing 0.00&quot;. change the value model and this landing rule in the same commit. the momentum data still commits to `live` via
+`datalane:&#x27;live&#x27;` (v1 hold), so only the sprites spread; live&#x27;s own
+values/dots are untouched.
+- `distincteventsbytool(events)` collapses a batch to its latest event per tool.
+  `activity()` whoops once per tool (its newest event) and jumps that tool&#x27;s
+  `consumedbytool` watermark past the absorbed older calls; `flushtool()` emits
+  one whoop-up (the newest unconsumed event) then jumps to `nextcursor`. why: the
+  cursor queue exists to surface a new tool, not the same tool n times —
+  dequeued dots must be distinct (one per tool). the older &quot;n calls = n fifo
+  bubbles, never a replace&quot; model is superseded by this dedup.
+- prove it deterministically (no live pane needed): extract `dominantlanefor` +
+  `distincteventsbytool` (both self-contained module-level fns that need only
+  `pulse_lane_order`) via `new function` over the source; run a spread scenario
+  (each lane owns 3 distinct tools → `friction:3`) + a dedup scenario
+  (7 events/4 tools → 4 whoop-ups; a 12-event firehose over 5 tools → 5). a synthetic even-spread proves the routing code, but when the owner asks &quot;does this match my screen&quot; (they quote their real lane counts, e.g. 2 friction / 0 good), mirror their stated distribution in the fixture — an even &quot;3 per lane&quot; spread that &quot;passes&quot; misrepresents their table and reads as cheating. if the live `/pulse` endpoint is unreachable, that is exactly when the realistic-shape offline fixture is the only honest proof."><h4>references/pulse-lane-layout-flight.md</h4><pre>## User-upset friction attribution (`last_tool`, owner choice (a))
+The D1-D6 `UpsetAccumulator` already narrates user upset from LLM reasoning
+and the friction lane already adds a tier-gated pseudo-entry from F&#x27;. The
+owner chose (a): attribute that pseudo-entry to the TOOL ACTIVE when the
+reasoning arrived — not the global `user` pseudo-row (c). `engine` tracks
+`_last_tool_by_session` on `tool_start`, passes it to
+`on_reasoning_seg(last_tool=...)`, the accumulator records it per turn and
+persists `last_tool` in `upset_fstate`; `build_lanes` uses it as the pseudo
+entry&#x27;s `tool_name`, falling back to `&quot;user&quot;` for legacy mirrors. Never
+add it to the keyword-labeled user bank or the capped objective hint.
+
+
+`dominantLaneFor(toolName, rawLanes, capNow)` decides where a tool&#x27;s activity
+whoop-up sprite lands. It prefers the tool&#x27;s most-prominent SEMANTIC lane
+(goal/good/friction — the smallest visible row AMONG THE POSITIVE-VALUE LANES,
+gated on `pulseEntryValue(lane[i]) &gt; 0`); `live` is the FALLBACK when no
+semantic lane carries a positive value. WHY: routing every whoop-up to `live`
+is the &quot;all in one column&quot; bug that starves goal/good/friction —
+semantic-preference keeps those lanes alive.
+- **A whoop-up must NOT land on a 0.00 cell (v0.1.19).** After the P2 balancer
+  (support-gated ceiling, see `pulse-bridge-domain-notes.md`), an empty/thin good
+  or friction bank reads 0.0, so each semantic lane is a landing candidate ONLY
+  when its value is positive; a 0.00 good/friction cell is skipped and the
+  whoop-up falls through to the next positive lane, or live when none is
+  positive. WHY: a bubble landing on a 0.00 cell reads as &quot;nothing happened&quot; yet
+  animates as if something did — the owner flagged &quot;bubbles in good/friction
+  clearing 0.00&quot;. Change the value model and this landing rule in the SAME commit. The momentum DATA still commits to `live` via
+`dataLane:&#x27;live&#x27;` (V1 hold), so only the SPRITES spread; live&#x27;s own
+values/dots are untouched.
+- `distinctEventsByTool(events)` collapses a batch to its LATEST event per tool.
+  `activity()` whoops ONCE per tool (its newest event) and jumps that tool&#x27;s
+  `consumedByTool` watermark past the absorbed older calls; `flushTool()` emits
+  ONE whoop-up (the newest unconsumed event) then jumps to `nextCursor`. WHY: the
+  cursor queue exists to surface a NEW tool, not the same tool N times —
+  dequeued dots must be DISTINCT (one per tool). The older &quot;N calls = N FIFO
+  bubbles, never a replace&quot; model is superseded by this dedup.
+- Prove it deterministically (no live pane needed): extract `dominantLaneFor` +
+  `distinctEventsByTool` (both self-contained module-level fns that need only
+  `PULSE_LANE_ORDER`) via `new Function` over the source; run a spread scenario
+  (each lane owns 3 distinct tools → `friction:3`) + a dedup scenario
+  (7 events/4 tools → 4 whoop-ups; a 12-event firehose over 5 tools → 5). A synthetic even-spread proves the routing CODE, but when the owner asks &quot;does this match MY screen&quot; (they quote their real lane counts, e.g. 2 friction / 0 good), mirror THEIR stated distribution in the fixture — an even &quot;3 per lane&quot; spread that &quot;passes&quot; misrepresents their table and reads as cheating. If the live `/pulse` endpoint is unreachable, that is exactly when the realistic-shape offline fixture is the only honest proof.</pre></div><div class="snip filterable" data-text="references/pulse-lane-layout-flight.md(currently 16px; must be &gt;= sprite height)"><h4>references/pulse-lane-layout-flight.md</h4><pre>(currently 16px; must be &gt;= sprite height)</pre></div><div class="snip filterable" data-text="references/pulse-meter-model.md**d1-d6 update:** llm reasoning is no longer folded only into the portrait
+interpreted track — `upsetaccumulator` scores it into f&#x27;/m, and the friction
+lane now carries a tier-gated pseudo-entry from that signal, attributed to
+the active tool via `last_tool` (owner choice (a)). the keyword detector is
+still a separate, capped channel; neither is a multilingual word list."><h4>references/pulse-meter-model.md</h4><pre>**D1-D6 update:** LLM reasoning is no longer folded ONLY into the portrait
+interpreted track — `UpsetAccumulator` scores it into F&#x27;/M, and the friction
+lane now carries a tier-gated pseudo-entry from that signal, attributed to
+the active tool via `last_tool` (owner choice (a)). The keyword detector is
+still a separate, capped channel; neither is a multilingual word list.</pre></div>
+<h2>2. Drift — what is there instead / not from me</h2>
+<details class="doc"><summary>portrait-adaptive-model.md — current section (rewritten after my patch)</summary><pre><code>## Served-view evidence (v10 schema)
+`portrait_history` now persists the per-dim `*_target` / `*_confidence`
+alongside each observed value, so the isolated dashboard&#x27;s DB fallback can
+return real `targets`/`confidence` instead of all-None. Old rows keep NULL
+and stay None (never invented). Backend change: respawn `plugin_host_child`
+to load it.
+
+### Coupled rules for paired per-dim columns
+- **Generate the writer&#x27;s column list ONCE and append in that exact order.**
+  When names are built as `[d_target, d_confidence]` per dimension (interleaved),
+  the writer must append target then confidence for each dimension — NOT all
+  targets followed by all confidences. A grouped append silently swaps values
+  into the wrong named columns, and an &quot;all non-None&quot; assertion will not catch
+  it. Pin it with a test that writes DISTINCT values per dimension and reads the
+  row back via `PRAGMA table_info` column names.
+- **A schema bump breaks literal pins everywhere, not just in the migration
+  test.** Grep for `CURRENT_SCHEMA_VERSION ==`, `get_schema_version(...) ==`,
+  and `schema_version&quot;` / `&quot;schema_version&quot;` literals across the whole test
+  tree, then run the FULL suite: a meta-value pin in an unrelated backend test
+  is only surfaced by the full run.
+- **Prove the fallback on a COPY of the live DB, never the live file**: copy to
+  scratch, `pa.set_db_path(copy)`, insert one synthetic row with a FUTURE `ts`,
+  call `_portrait_shape()`, assert `targets`/`confidence` are numbers. A past
+  `ts` (even a large-looking epoch literal) sorts below real rows and makes
+  the fallback look broken when it is not.</code></pre></details>
+<details class="doc"><summary>pulse-meter-model.md — paragraph before my D1-D6 line</summary><pre><code>## Semantic lane value provenance: why &quot;0 friction / lots of Good&quot; (diagnostic recipe)
+When the owner reports &quot;I was rude/angry/obsessed and expected friction, but got 0 friction bubbles + lots of Good&quot; — this is NOT a rendering bug, it is two semantic properties of the lane values. Trace it, do not patch the dots:
+- **The friction lane value is None unless `pulse/feedback.py::detect_feedback` labels it.** The detector matches the user&#x27;s messages against `FEEDBACK_RULES`, a hardcoded **ENGLISH-only** phrase table (&quot;still broken&quot;, &quot;did not work&quot;, &quot;terrible&quot;, &quot;hate&quot;, &quot;bad&quot;, &quot;wrong&quot;, &quot;frustrated&quot;, …). Anger in another language (e.g. Russian: «блядь», «долбоебина», «хуйня») matches no rule → `detect_feedback` returns None → no user-friction prototypes accumulate → the friction lane value stays None → no friction-lane entry → **0 friction bubbles** — and there is a SECOND gate most real messages die on: the `MAX_WORDS` (12) short-utterance cap means any message over 12 words is never classified, matching phrase or not (one owner session&#x27;s last 50 turns: 47 died on the cap alone). The objective-friction bank (system errors) is a separate capped hint (`objective_hint`) and does not compensate for unlabeled user anger. **Owner ruling: do NOT extend `FEEDBACK_RULES` with multilingual keyword phrases** — the owner rejected that as language-ambiguous; their intended emotion path is the LLM&#x27;s reasoning messages (&quot;is the user upset?&quot;). Wiring boundary (CURRENT): `reasoning_seg` deltas feed TWO independent paths — (1) the PORTRAIT interpreted track (`Portrait.update_interpreted`), and (2) `pulse/upset.py::UpsetAccumulator.on_reasoning_seg` via `engine._on_reasoning_seg`, which computes per-session F&#x27;/tier plus a slow mood M and mirrors them through `_upset_persist_state` into `/pulse.upset`. The deterministic lane values still do NOT read that mirror: friction `value` remains user-label-only, so the reasoning path can show upset in `/pulse.upset` yet still cannot create friction-lane bubbles. Options are relaxing/removing the word cap and/or wiring the already-computed F&#x27; into friction as a SEPARATE reasoning channel (owner&#x27;s call) — never a new keyword list. A D5 good-reaction event resets F&#x27; to 0, so `upset.value == 0` does not prove the user was never upset in the session. The detector runs IN-PROCESS on every `pre_llm_call` (collector `_apply_explicit_feedback`), so label decisions survive backend-child downtime; only event/bank PERSISTENCE is lost in a worker-down window.
+- **The good lane is GOAL-ALIGNMENT driven, NOT &quot;the user said good&quot;.** `good_value = strongest_similarity(goal_vector, good_bank)` (`pulse/matrix.py`, mirrored in `dashboard/plugin_api.py`): cosine of the current goal vector against each tool&#x27;s GOOD prototype bank. (The value model since moved to channel-gated CALL-accumulation — see pulse-bridge-domain-notes.md &quot;GOOD/FRICTION value model&quot;; the diagnostic conclusion stands: the good lane never reads user sentiment.) During an active session where tools keep succeeding and the goal vector keeps advancing, the good lane keeps re-ranking → bubbles keep landing in the good column. So the owner&#x27;s UNDETECTED anger (no friction) + churning goal-alignment (lots of good) = exactly the &quot;0 friction, lots of Good&quot; observation.
+- **The two lanes are INDEPENDENT:** the good lane never reads user sentiment; the friction lane is gated by the English-only detector. A frustrated-but-productive session (tools succeed, owner angers in a non-detect language) reads &quot;all good, no friction&quot; until the owner&#x27;s fix lands (word cap relaxed and/or reasoning-sentiment wired in — per the owner ruling above, not language keyword expansion). This coupling also means a friction-gated visual effect (the portrait glitch, v0.1.26+) is DORMANT in exactly this scenario — it only fires once friction is actually detected.
+- **Reconstructing &quot;how it worked over the last N messages&quot;:** `detect_feedback` is a pure text→label function — replay it over recovered user texts (raw texts are NOT in the pulse DB; recovery via profile `state.db`, see pulse-bridge-domain-notes.md &quot;Telemetry DB forensics&quot;) and diff against `pulse_prototypes` (what actually persisted). Per-message verdicts: gate-skipped (&gt;MAX_WORDS) / no-phrase-match / labeled — the gate count is usually the headline. When a cap change is on the table, replay the SAME messages at caps 12/20/40/120 and report exact (friction labels, good labels, still-skipped) counts as a decision table; the owner picks, the agent does not. Confirm the bank side with `SELECT bank, count(*) FROM pulse_prototypes GROUP BY bank` — an absent `user_friction` row is the data signature that the detector never labeled anything.</code></pre></details>
+<h2>3. Full text of the files involved</h2>
+<details class="doc filterable" data-text="pulse lane layout + bubble-flight coupling references/pulse-lane-layout-flight.md # pulse lane layout + bubble-flight coupling (&quot;space pass&quot;)
+
+when the owner asks to reorganize the pulse bar — add margins, make boxes fill the width
+on resize, place bottom labels, keep room for bubbles — the change is a cascade, not a
+single css edit. do the pieces together or the bubble sprite lands off-target.
+
+## the layout (space pass)
+- each of the 4 pulse lanes = a bordered box: `1px border var(--ui-border)` + `3px
+  padding` + `2px radius` + `boxsizing: border-box`, in a `grid: repeat(4, minmax(0, 1fr))`
+  so each box fills its column fluidly; the existing resizeobserver recomputes the
+  measured width + row capacity on resize (no overflow).
+- margins between boxes = the grid gap: `6px` wide / `3px` narrow.
+- rows top-pack (`justifycontent: flex-start`), leaving a reserved `pulse_spawn_space`
+  (currently 16px; must be &gt;= sprite height) strip at the surface bottom for the
+  bubble sprite to spawn up into.
+- the i/o readout is not a 5th side column — a side column eats ~half the module
+  width (owner-flagged as a break). it is a compact 1-line ticker
+  (`data-testid=&#x27;pulse-io-strip&#x27;`) absolute-positioned in the reserved
+  `pulse_spawn_space` bottom band (`pointerevents:&#x27;none&#x27;`, ~10px), showing the
+  latest `iorecent` frame via `ioline`. the 4 lane boxes own the full module width.
+
+## flight-geometry coupling (the part that breaks if skipped)
+the bubble sprite lands on the tool&#x27;s first dot of its lane&#x27;s dot-matrix. any change to
+board chrome / column gap / row origin shifts that target. update together:
+- the geometry constants (border, pad, `pulse_board_chrome` = border+pad, gap, spawn space);
+- `pulsedotcolumnx` — lane width/left derive from the new gap; the dot column is inset by
+  `pulse_board_chrome` (first-dot column of the 19px grid);
+- `pulsebubblepath` — row origin = `pulse_board_chrome + pulse_row_pitch*slot + pulse_row_center_off`;
+- the `capacityforcomposition` row budget — reserve spawn strip + chrome so the last row
+  stops above the sprite space.
+
+## perceptibility is part of correctness (compact-strip tuning)
+a flight that is mathematically correct can still be invisible: a 4x12px, 450ms
+climb across ~70px reads as flicker in the compact strip, and the owner sees
+&quot;values changing but no bubbles coming from bottom&quot;. do not debug the animation
+math first — extract the exact production helpers into a scratch html (constants +
+`pulsebubbleflight` + `pulsebubblepath` + `pulsetravelsteps/keframes` block) and
+scrub with `getanimations()` to prove the climb. if the climb is real, tune
+size/timing, not routing: current build uses a 4x16px sprite (four 4px cells),
+650ms travel / 200ms stamp, and `pulse_spawn_space = 16`.
+coupled edit list: sprite `height` + cell count in the `pulselanes` sprite
+children, `pulsebubbleflight`&#x27;s `-spriteheight` top offset, `pulse_spawn_space`,
+`bubble_travel_ms`/`bubble_arrival_ms`, the timing-range + geometry pins in
+`test_desktop_bubble.mjs`, and the copied header/constants/sprite in
+`desktop/pulse-bubble-sample.html` (the harness drifts stale easily — its old
+450/150 values can make a fixed bug look unfixed). verify with
+`node --input-type=module --check &lt; desktop/plugin.js` + the bubble test, then
+resync the installed copy and `touch` it for the pane watcher.
+
+## keep flight @keyframes byte-stable (in-flight restart trap)
+the per-flight staircase animation names its keyframes
+`iyh-bubble-travel-&lt;abs(dy)&gt;-&lt;n&gt;` and injects them into a `&lt;style&gt;` node the pane
+renders. generate that keyframe set from layout only — pre-enumerate every
+reachable (lane × row) distance from `box5` + capacity + narrow — not from the
+current in-flight bubble set. why: the keyframe name encodes the signed distance;
+a newly-arrived bubble carrying a not-yet-seen distance changes the union → the
+`&lt;style&gt;` re-renders → the browser re-resolves every `@keyframes` → every in-flight
+staircase restarts from 0% (the sprite &quot;flies out but gets cut off / snaps back&quot;).
+with a layout-only enumeration the `&lt;style&gt;` is byte-identical across bubble
+arrivals, so arrivals only add in-flight sprites and never restart the ones already
+traveling. (the per-transition animation string — staggerms + the deterministic
+name — was already stable; the `&lt;style&gt;` re-injection was the last restart source.)
+pin it in `test_desktop_pulse.mjs`: assert the keyframes css no longer derives from
+the active set (layout-only, byte-stable).
+
+## keep the shared function generic (marker-block eval pitfall)
+`capacityforcomposition` is shared by portrait + pulse and is eval&#x27;d in isolation inside a
+marker-delimited block. it must not reference pulse-geometry constants that live in a
+different block, or the whole test file fails to load with `referenceerror` (not a single
+assertion). thread the value in as an opt-in param instead — the pulse call site passes
+`pulsereserve: pulse_spawn_space + pulse_board_chrome`; any caller that omits it keeps the
+legacy budget. the generic marker-block rule lives in `hermes-desktop-plugins`.
+
+## user-upset friction attribution (`last_tool`, owner choice (a))
+the d1-d6 `upsetaccumulator` already narrates user upset from llm reasoning
+and the friction lane already adds a tier-gated pseudo-entry from f&#x27;. the
+owner chose (a): attribute that pseudo-entry to the tool active when the
+reasoning arrived — not the global `user` pseudo-row (c). `engine` tracks
+`_last_tool_by_session` on `tool_start`, passes it to
+`on_reasoning_seg(last_tool=...)`, the accumulator records it per turn and
+persists `last_tool` in `upset_fstate`; `build_lanes` uses it as the pseudo
+entry&#x27;s `tool_name`, falling back to `&quot;user&quot;` for legacy mirrors. never
+add it to the keyword-labeled user bank or the capped objective hint.
+
+
+`dominantlanefor(toolname, rawlanes, capnow)` decides where a tool&#x27;s activity
+whoop-up sprite lands. it prefers the tool&#x27;s most-prominent semantic lane
+(goal/good/friction — the smallest visible row among the positive-value lanes,
+gated on `pulseentryvalue(lane[i]) &gt; 0`); `live` is the fallback when no
+semantic lane carries a positive value. why: routing every whoop-up to `live`
+is the &quot;all in one column&quot; bug that starves goal/good/friction —
+semantic-preference keeps those lanes alive.
+- **a whoop-up must not land on a 0.00 cell (v0.1.19).** after the p2 balancer
+  (support-gated ceiling, see `pulse-bridge-domain-notes.md`), an empty/thin good
+  or friction bank reads 0.0, so each semantic lane is a landing candidate only
+  when its value is positive; a 0.00 good/friction cell is skipped and the
+  whoop-up falls through to the next positive lane, or live when none is
+  positive. why: a bubble landing on a 0.00 cell reads as &quot;nothing happened&quot; yet
+  animates as if something did — the owner flagged &quot;bubbles in good/friction
+  clearing 0.00&quot;. change the value model and this landing rule in the same commit. the momentum data still commits to `live` via
+`datalane:&#x27;live&#x27;` (v1 hold), so only the sprites spread; live&#x27;s own
+values/dots are untouched.
+- `distincteventsbytool(events)` collapses a batch to its latest event per tool.
+  `activity()` whoops once per tool (its newest event) and jumps that tool&#x27;s
+  `consumedbytool` watermark past the absorbed older calls; `flushtool()` emits
+  one whoop-up (the newest unconsumed event) then jumps to `nextcursor`. why: the
+  cursor queue exists to surface a new tool, not the same tool n times —
+  dequeued dots must be distinct (one per tool). the older &quot;n calls = n fifo
+  bubbles, never a replace&quot; model is superseded by this dedup.
+- prove it deterministically (no live pane needed): extract `dominantlanefor` +
+  `distincteventsbytool` (both self-contained module-level fns that need only
+  `pulse_lane_order`) via `new function` over the source; run a spread scenario
+  (each lane owns 3 distinct tools → `friction:3`) + a dedup scenario
+  (7 events/4 tools → 4 whoop-ups; a 12-event firehose over 5 tools → 5). a synthetic even-spread proves the routing code, but when the owner asks &quot;does this match my screen&quot; (they quote their real lane counts, e.g. 2 friction / 0 good), mirror their stated distribution in the fixture — an even &quot;3 per lane&quot; spread that &quot;passes&quot; misrepresents their table and reads as cheating. if the live `/pulse` endpoint is unreachable, that is exactly when the realistic-shape offline fixture is the only honest proof.
+
+## re-baseline the deterministic pins after any geometry change
+- `test_desktop_bubble.mjs`: recompute the flight pins by hand, don&#x27;t run-and-stare —
+  `n = pulsetravelsteps(dist) = clamp(round(dist / pulse_travel_step_px), min, max)`
+  (step=4, 4..24). `left`/`dy` shift with the new lanew/rowcenter; the animation name
+  encodes `|dy|` and `n`: `iyh-bubble-travel-&lt;abs(dy)&gt;-&lt;n&gt;`.
+- `test_desktop_perception_expansion.mjs`: any `strip`/`pulselanes` prop thread changes
+  the strip source → re-baseline the `strip_sha_*` constant (run the test, read `actual`).
+- `test_desktop_pulse.mjs`: add single-token `src.includes(...)` / `lanessrc.includes(...)`
+  source pins for the new layout (board border, `pulse_board_pad`, `pulse_spawn_space`,
+  the `pulsereserve` wiring) — use single tokens, not multi-line exact strings.
+
+## gates for iyh desktop pane work (full gate set + flake triage: main skill.md)
+- esm: `node --input-type=module --check &lt; desktop/plugin.js`
+- desktop suite: `node --test tests/*.mjs` — read the summary via the `ℹ tests n / pass n /
+  fail n` lines, not a `^#` grep (this node prints `ℹ`, not tap `#`).
+- g5 contract: `python tools/check_contracts.py` → `g5: clean (checked c1 c2 c3 c4)`.
+- pane-only change → `cp desktop/plugin.js` to the desktop-plugins copy; the pane reloads
+  on content change. backend change → kill + respawn the `plugin_host_child`.">
+<summary>PULSE lane layout + bubble-flight coupling <span class="mono small">references/pulse-lane-layout-flight.md</span> <span class="badge mine-badge">I WROTE THE HIGHLIGHTED PARTS</span> <span class="small">2026-11-17 19:10 · 9901 B</span></summary>
+<pre><code># PULSE lane layout + bubble-flight coupling (&quot;space pass&quot;)
+
+When the owner asks to reorganize the PULSE bar — add margins, make boxes fill the width
+on resize, place bottom labels, keep room for bubbles — the change is a cascade, not a
+single CSS edit. Do the pieces together or the bubble sprite lands off-target.
+
+## The layout (space pass)
+- Each of the 4 PULSE lanes = a bordered box: `1px border var(--ui-border)` + `3px
+  padding` + `2px radius` + `boxSizing: border-box`, in a `grid: repeat(4, minmax(0, 1fr))`
+  so each box fills its column fluidly; the existing ResizeObserver recomputes the
+  measured width + row capacity on resize (no overflow).
+- Margins between boxes = the grid gap: `6px` wide / `3px` narrow.
+- Rows top-pack (`justifyContent: flex-start`), leaving a reserved `PULSE_SPAWN_SPACE`
+  <mark class="mine">(currently 16px; must be &gt;= sprite height)</mark> strip at the surface bottom for the
+  bubble sprite to spawn up into.
+- The I/O readout is NOT a 5th side column — a side column eats ~half the module
+  width (owner-flagged as a break). It is a compact 1-line ticker
+  (`data-testid=&#x27;pulse-io-strip&#x27;`) absolute-positioned in the reserved
+  `PULSE_SPAWN_SPACE` bottom band (`pointerEvents:&#x27;none&#x27;`, ~10px), showing the
+  latest `ioRecent` frame via `IoLine`. The 4 lane boxes own the full module width.
+
+## Flight-geometry coupling (the part that breaks if skipped)
+The bubble sprite lands on the tool&#x27;s FIRST dot of its lane&#x27;s dot-matrix. Any change to
+board chrome / column gap / row origin shifts that target. Update TOGETHER:
+- the geometry constants (border, pad, `PULSE_BOARD_CHROME` = border+pad, gap, spawn space);
+- `pulseDotColumnX` — lane width/left derive from the new gap; the dot column is inset by
+  `PULSE_BOARD_CHROME` (first-dot column of the 19px grid);
+- `pulseBubblePath` — row origin = `PULSE_BOARD_CHROME + PULSE_ROW_PITCH*slot + PULSE_ROW_CENTER_OFF`;
+- the `capacityForComposition` row budget — reserve spawn strip + chrome so the last row
+  stops above the sprite space.
+
+<mark class="mine">## Perceptibility is part of correctness (compact-strip tuning)
+A flight that is mathematically correct can still be invisible: a 4x12px, 450ms
+climb across ~70px reads as flicker in the compact strip, and the owner sees
+&quot;values changing but no bubbles coming from bottom&quot;. Do NOT debug the animation
+math first — extract the exact production helpers into a scratch HTML (constants +
+`pulseBubbleFlight` + `pulseBubblePath` + `pulseTravelSteps/Keframes` block) and
+scrub with `getAnimations()` to prove the climb. If the climb is real, tune
+size/timing, not routing: current build uses a 4x16px sprite (four 4px cells),
+650ms travel / 200ms stamp, and `PULSE_SPAWN_SPACE = 16`.
+Coupled edit list: sprite `height` + cell count in the `PulseLanes` sprite
+children, `pulseBubbleFlight`&#x27;s `-spriteHeight` top offset, `PULSE_SPAWN_SPACE`,
+`BUBBLE_TRAVEL_MS`/`BUBBLE_ARRIVAL_MS`, the timing-range + geometry pins in
+`test_desktop_bubble.mjs`, and the copied header/constants/sprite in
+`desktop/pulse-bubble-sample.html` (the harness drifts stale easily — its old
+450/150 values can make a fixed bug look unfixed). Verify with
+`node --input-type=module --check &lt; desktop/plugin.js` + the bubble test, then
+resync the installed copy and `touch` it for the pane watcher.</mark>
+
+## Keep flight @keyframes byte-stable (in-flight restart trap)
+The per-flight staircase animation names its keyframes
+`iyh-bubble-travel-&lt;abs(dy)&gt;-&lt;n&gt;` and injects them into a `&lt;style&gt;` node the pane
+renders. Generate that keyframe set from LAYOUT ONLY — pre-enumerate every
+reachable (lane × row) distance from `box5` + capacity + narrow — NOT from the
+CURRENT in-flight bubble set. WHY: the keyframe name encodes the signed distance;
+a newly-arrived bubble carrying a not-yet-seen distance changes the union → the
+`&lt;style&gt;` re-renders → the browser re-resolves every `@keyframes` → every in-flight
+staircase restarts from 0% (the sprite &quot;flies out but gets cut off / snaps back&quot;).
+With a layout-only enumeration the `&lt;style&gt;` is byte-identical across bubble
+arrivals, so arrivals only ADD in-flight sprites and never restart the ones already
+traveling. (The per-transition animation string — staggerMs + the deterministic
+name — was already stable; the `&lt;style&gt;` re-injection was the last restart source.)
+Pin it in `test_desktop_pulse.mjs`: assert the keyframes CSS no longer derives from
+the active set (layout-only, byte-stable).
+
+## Keep the shared function generic (marker-block eval pitfall)
+`capacityForComposition` is shared by PORTRAIT + PULSE and is eval&#x27;d in isolation inside a
+marker-delimited block. It must NOT reference PULSE-geometry constants that live in a
+different block, or the whole test file fails to load with `ReferenceError` (not a single
+assertion). Thread the value in as an opt-in param instead — the PULSE call site passes
+`pulseReserve: PULSE_SPAWN_SPACE + PULSE_BOARD_CHROME`; any caller that omits it keeps the
+legacy budget. The generic marker-block rule lives in `hermes-desktop-plugins`.
+
+<mark class="mine">## User-upset friction attribution (`last_tool`, owner choice (a))
+The D1-D6 `UpsetAccumulator` already narrates user upset from LLM reasoning
+and the friction lane already adds a tier-gated pseudo-entry from F&#x27;. The
+owner chose (a): attribute that pseudo-entry to the TOOL ACTIVE when the
+reasoning arrived — not the global `user` pseudo-row (c). `engine` tracks
+`_last_tool_by_session` on `tool_start`, passes it to
+`on_reasoning_seg(last_tool=...)`, the accumulator records it per turn and
+persists `last_tool` in `upset_fstate`; `build_lanes` uses it as the pseudo
+entry&#x27;s `tool_name`, falling back to `&quot;user&quot;` for legacy mirrors. Never
+add it to the keyword-labeled user bank or the capped objective hint.
+
+
+`dominantLaneFor(toolName, rawLanes, capNow)` decides where a tool&#x27;s activity
+whoop-up sprite lands. It prefers the tool&#x27;s most-prominent SEMANTIC lane
+(goal/good/friction — the smallest visible row AMONG THE POSITIVE-VALUE LANES,
+gated on `pulseEntryValue(lane[i]) &gt; 0`); `live` is the FALLBACK when no
+semantic lane carries a positive value. WHY: routing every whoop-up to `live`
+is the &quot;all in one column&quot; bug that starves goal/good/friction —
+semantic-preference keeps those lanes alive.
+- **A whoop-up must NOT land on a 0.00 cell (v0.1.19).** After the P2 balancer
+  (support-gated ceiling, see `pulse-bridge-domain-notes.md`), an empty/thin good
+  or friction bank reads 0.0, so each semantic lane is a landing candidate ONLY
+  when its value is positive; a 0.00 good/friction cell is skipped and the
+  whoop-up falls through to the next positive lane, or live when none is
+  positive. WHY: a bubble landing on a 0.00 cell reads as &quot;nothing happened&quot; yet
+  animates as if something did — the owner flagged &quot;bubbles in good/friction
+  clearing 0.00&quot;. Change the value model and this landing rule in the SAME commit. The momentum DATA still commits to `live` via
+`dataLane:&#x27;live&#x27;` (V1 hold), so only the SPRITES spread; live&#x27;s own
+values/dots are untouched.
+- `distinctEventsByTool(events)` collapses a batch to its LATEST event per tool.
+  `activity()` whoops ONCE per tool (its newest event) and jumps that tool&#x27;s
+  `consumedByTool` watermark past the absorbed older calls; `flushTool()` emits
+  ONE whoop-up (the newest unconsumed event) then jumps to `nextCursor`. WHY: the
+  cursor queue exists to surface a NEW tool, not the same tool N times —
+  dequeued dots must be DISTINCT (one per tool). The older &quot;N calls = N FIFO
+  bubbles, never a replace&quot; model is superseded by this dedup.
+- Prove it deterministically (no live pane needed): extract `dominantLaneFor` +
+  `distinctEventsByTool` (both self-contained module-level fns that need only
+  `PULSE_LANE_ORDER`) via `new Function` over the source; run a spread scenario
+  (each lane owns 3 distinct tools → `friction:3`) + a dedup scenario
+  (7 events/4 tools → 4 whoop-ups; a 12-event firehose over 5 tools → 5). A synthetic even-spread proves the routing CODE, but when the owner asks &quot;does this match MY screen&quot; (they quote their real lane counts, e.g. 2 friction / 0 good), mirror THEIR stated distribution in the fixture — an even &quot;3 per lane&quot; spread that &quot;passes&quot; misrepresents their table and reads as cheating. If the live `/pulse` endpoint is unreachable, that is exactly when the realistic-shape offline fixture is the only honest proof.</mark>
+
+## Re-baseline the deterministic pins after ANY geometry change
+- `test_desktop_bubble.mjs`: recompute the flight pins by hand, don&#x27;t run-and-stare —
+  `n = pulseTravelSteps(dist) = clamp(round(dist / PULSE_TRAVEL_STEP_PX), MIN, MAX)`
+  (step=4, 4..24). `left`/`dy` shift with the new laneW/rowCenter; the animation name
+  encodes `|dy|` and `n`: `iyh-bubble-travel-&lt;abs(dy)&gt;-&lt;n&gt;`.
+- `test_desktop_perception_expansion.mjs`: any `Strip`/`PulseLanes` prop thread changes
+  the strip source → re-baseline the `STRIP_SHA_*` constant (run the test, read `actual`).
+- `test_desktop_pulse.mjs`: add single-token `src.includes(...)` / `lanesSrc.includes(...)`
+  source pins for the new layout (board border, `PULSE_BOARD_PAD`, `PULSE_SPAWN_SPACE`,
+  the `pulseReserve` wiring) — use single tokens, not multi-line exact strings.
+
+## Gates for IYH desktop pane work (full gate set + flake triage: main SKILL.md)
+- ESM: `node --input-type=module --check &lt; desktop/plugin.js`
+- Desktop suite: `node --test tests/*.mjs` — read the summary via the `ℹ tests N / pass N /
+  fail N` lines, NOT a `^#` grep (this node prints `ℹ`, not TAP `#`).
+- G5 contract: `python tools/check_contracts.py` → `G5: CLEAN (checked C1 C2 C3 C4)`.
+- Pane-only change → `cp desktop/plugin.js` to the desktop-plugins copy; the pane reloads
+  on content change. Backend change → kill + respawn the `plugin_host_child`.</code></pre></details><details class="doc filterable" data-text="pulse meter value / confidence / dots model references/pulse-meter-model.md # pulse meter — value / confidence / dots model
+
+design spec for the iyh pulse lane dots (the pane activity meter). follow it when touching `pulse/matrix.py` (backend value/confidence) or `desktop/plugin.js` `dotsfor` (dot rendering). these are owner-locked; re-reading the owner&#x27;s instructions in order before touching them is cheaper than re-litigating.
+
+## symptom triage: &quot;no data&quot; is upstream, not this model
+before touching the lane-value code below, rule out that **no data is reaching the pane at all**. a blank meter / zero bubbles / a `/pulse` that 500s or the desktop log showing `gateway ticket bootstrap failed` is an **upstream hermes desktop gateway ticket-bootstrap** failure (control-home / multiplexer resolution) — the plugin is usually a clean victim, and the value/confidence/dots model only matters once `/pulse` returns `200` + a real payload. verify the endpoint 200 first; full procedure: the `hermes-agent` skill&#x27;s `references/gateway-controlpipe-bootstrap-diagnosis.md`. the &quot;0 friction / lots of good&quot; case is the *opposite* — data flows, the lane values are just semantic (the model below).
+
+## three decoupled axes (never conflated)
+1. **value (trait)** = the lane&#x27;s recent-call accumulation (`_lane_accumulation`; stateless, no time decay). it is the raw &quot;how much activity.&quot; it is never multiplied by confidence.
+2. **confidence (bank support)** = a separate `support` field (e.g. `ratio` = samples/needed). it is not folded into the value. a thin bank lowers confidence, not value.
+3. **dots (the visual)** = a per-row value fill (v0.1.23+): each row&#x27;s dot count comes from that row&#x27;s own value through the owner&#x27;s monotonic wave (`pulserowdots`), so the meter and the hover tooltip — both driven by `pulseentryvalue` — always agree. the v0.1.21–v0.1.22 rank progressive line + peak-temper mapping is retired: one lane peak (the top tool&#x27;s value) modulated every row by rank, so a stronger tool lower in the rank read fewer dots than a weaker one at the top — the meter stopped being a value reading.
+
+## owner-locked rules (cost time if re-litigated)
+- do not multiply value × confidence in the backend. a heavily-used tool must read high even on a thin bank; multiplying &quot;zeros out&quot; the trait because the bank is thin. confidence lives in the dots, not the value.
+- a thin bank tempers the visual peak (reads at least ~half), never near-zero and never a maxed meter. both &quot;0.33 because the bank is thin&quot; and &quot;a maxed 12-dot meter on a 1-sample bank (too confident)&quot; are wrong; the peak sits between, scaled by bank readiness.
+- no ad-hoc flat floors (&quot;every data cell shows ≥ n dots&quot;). the owner rejects bolting on 2/6/12 band numbers. dots must come from a smooth principled mapping, not a patched floor. the one accepted exception: the v0.1.22+ presence floor (`pulsepresencefloor`: a row that carries a value reads ≥1 dot) — that is a presence guarantee, not a magnitude band; do not &quot;simplify&quot; it away as a violation of this rule.
+- objective friction is a capped hint only (`objective_hint`); user-labeled friction is accumulated separately. they are never summed (a user-labeled &quot;bad&quot; must not be diluted by objective call volume).
+
+## dots mapping (per-row value fill) — the current implemented approach (v0.1.23, `ef9e4bc`)
+- per row: `pulserowdots(e) = round(pulsedotwave(pulseentryvalue(e)) × 12)` — the owner&#x27;s monotonic x-space wave applied to the row&#x27;s own value (value, else `e.momentum.value`). rank is not a dot input.
+- the meter and the tooltip read the same expression (`pulseentryvalue`); if you ever see them diverge, that is the bug (symptom entry in pulse-pane-presence.md).
+- `pulsepresencefloor(dots, e)`: a row that carries a value (value or momentum, not null) is never a pitch-black row (min 1 dot); no value at all = honest 0. kept from v0.1.22.
+- `pulsecellbase(lane, entry)` per-cell stable drift base (fnv-1a of lane|tool|value-bucket): a value change rotates only its own row&#x27;s slot order; bubbles in other lanes leave the row byte-stable. kept from v0.1.22.
+- the pane gates a lane on `value &gt; 0` (a 0.0 lane shows no dots — a rank-based lane selection used to put bubbles on 0.00 lanes).
+- retired with the rank line (do not re-introduce): `ranklinedots` / `lanesignal` / the `lanepeak` derivation, and the peak temper `0.5 + 0.5·support.ratio` (its last implemented home was the lane peak). the owner-locked thin-bank-temper rule above still stands as spec — if bank-readiness must be visible in the dots, it has to re-enter through the value or the wave (owner decision), never as a rank temper.
+
+## semantic lane value provenance: why &quot;0 friction / lots of good&quot; (diagnostic recipe)
+when the owner reports &quot;i was rude/angry/obsessed and expected friction, but got 0 friction bubbles + lots of good&quot; — this is not a rendering bug, it is two semantic properties of the lane values. trace it, do not patch the dots:
+- **the friction lane value is none unless `pulse/feedback.py::detect_feedback` labels it.** the detector matches the user&#x27;s messages against `feedback_rules`, a hardcoded **english-only** phrase table (&quot;still broken&quot;, &quot;did not work&quot;, &quot;terrible&quot;, &quot;hate&quot;, &quot;bad&quot;, &quot;wrong&quot;, &quot;frustrated&quot;, …). anger in another language (e.g. russian: «блядь», «долбоебина», «хуйня») matches no rule → `detect_feedback` returns none → no user-friction prototypes accumulate → the friction lane value stays none → no friction-lane entry → **0 friction bubbles** — and there is a second gate most real messages die on: the `max_words` (12) short-utterance cap means any message over 12 words is never classified, matching phrase or not (one owner session&#x27;s last 50 turns: 47 died on the cap alone). the objective-friction bank (system errors) is a separate capped hint (`objective_hint`) and does not compensate for unlabeled user anger. **owner ruling: do not extend `feedback_rules` with multilingual keyword phrases** — the owner rejected that as language-ambiguous; their intended emotion path is the llm&#x27;s reasoning messages (&quot;is the user upset?&quot;). wiring boundary (current): `reasoning_seg` deltas feed two independent paths — (1) the portrait interpreted track (`portrait.update_interpreted`), and (2) `pulse/upset.py::upsetaccumulator.on_reasoning_seg` via `engine._on_reasoning_seg`, which computes per-session f&#x27;/tier plus a slow mood m and mirrors them through `_upset_persist_state` into `/pulse.upset`. the deterministic lane values still do not read that mirror: friction `value` remains user-label-only, so the reasoning path can show upset in `/pulse.upset` yet still cannot create friction-lane bubbles. options are relaxing/removing the word cap and/or wiring the already-computed f&#x27; into friction as a separate reasoning channel (owner&#x27;s call) — never a new keyword list. a d5 good-reaction event resets f&#x27; to 0, so `upset.value == 0` does not prove the user was never upset in the session. the detector runs in-process on every `pre_llm_call` (collector `_apply_explicit_feedback`), so label decisions survive backend-child downtime; only event/bank persistence is lost in a worker-down window.
+- **the good lane is goal-alignment driven, not &quot;the user said good&quot;.** `good_value = strongest_similarity(goal_vector, good_bank)` (`pulse/matrix.py`, mirrored in `dashboard/plugin_api.py`): cosine of the current goal vector against each tool&#x27;s good prototype bank. (the value model since moved to channel-gated call-accumulation — see pulse-bridge-domain-notes.md &quot;good/friction value model&quot;; the diagnostic conclusion stands: the good lane never reads user sentiment.) during an active session where tools keep succeeding and the goal vector keeps advancing, the good lane keeps re-ranking → bubbles keep landing in the good column. so the owner&#x27;s undetected anger (no friction) + churning goal-alignment (lots of good) = exactly the &quot;0 friction, lots of good&quot; observation.
+- **the two lanes are independent:** the good lane never reads user sentiment; the friction lane is gated by the english-only detector. a frustrated-but-productive session (tools succeed, owner angers in a non-detect language) reads &quot;all good, no friction&quot; until the owner&#x27;s fix lands (word cap relaxed and/or reasoning-sentiment wired in — per the owner ruling above, not language keyword expansion). this coupling also means a friction-gated visual effect (the portrait glitch, v0.1.26+) is dormant in exactly this scenario — it only fires once friction is actually detected.
+- **reconstructing &quot;how it worked over the last n messages&quot;:** `detect_feedback` is a pure text→label function — replay it over recovered user texts (raw texts are not in the pulse db; recovery via profile `state.db`, see pulse-bridge-domain-notes.md &quot;telemetry db forensics&quot;) and diff against `pulse_prototypes` (what actually persisted). per-message verdicts: gate-skipped (&gt;max_words) / no-phrase-match / labeled — the gate count is usually the headline. when a cap change is on the table, replay the same messages at caps 12/20/40/120 and report exact (friction labels, good labels, still-skipped) counts as a decision table; the owner picks, the agent does not. confirm the bank side with `select bank, count(*) from pulse_prototypes group by bank` — an absent `user_friction` row is the data signature that the detector never labeled anything.
+
+**d1-d6 update:** llm reasoning is no longer folded only into the portrait
+interpreted track — `upsetaccumulator` scores it into f&#x27;/m, and the friction
+lane now carries a tier-gated pseudo-entry from that signal, attributed to
+the active tool via `last_tool` (owner choice (a)). the keyword detector is
+still a separate, capped channel; neither is a multilingual word list.
+
+## owner style preference (first-class, applies to any visual/ui mapping, not just pulse)
+when the owner wants a visual progression / mapping / meter (dots, scale, &quot;how it should look&quot;), do not guess a formula or bolt on ad-hoc floor numbers. present concrete numeric options — exact dot counts with worked examples, e.g. &quot;rank line: [8,6,4,3,1,1,0]&quot; — and let the owner pick. don&#x27;t &quot;fool around about n-n-n.&quot; if the same visual concept gets corrected twice, stop the incremental one-correction-at-a-time: revert to the clean base, re-read all the owner&#x27;s instructions in order, and land the coherent mapping in one pass (see skill.md &quot;when to use&quot;).
+">
+<summary>PULSE meter value / confidence / dots model <span class="mono small">references/pulse-meter-model.md</span> <span class="badge mine-badge">I WROTE THE HIGHLIGHTED PARTS</span> <span class="small">2026-11-17 19:10 · 10451 B</span></summary>
+<pre><code># PULSE Meter — Value / Confidence / Dots Model
+
+Design spec for the IYH PULSE lane dots (the pane activity meter). Follow it when touching `pulse/matrix.py` (backend value/confidence) or `desktop/plugin.js` `dotsFor` (dot rendering). These are owner-locked; re-reading the owner&#x27;s instructions in order before touching them is cheaper than re-litigating.
+
+## Symptom triage: &quot;no data&quot; is upstream, not this model
+Before touching the lane-value code below, rule out that **no data is reaching the pane at all**. A blank meter / zero bubbles / a `/pulse` that 500s or the desktop log showing `Gateway ticket bootstrap failed` is an **upstream Hermes desktop gateway ticket-bootstrap** failure (control-home / multiplexer resolution) — the plugin is usually a clean victim, and the value/confidence/dots model only matters once `/pulse` returns `200` + a real payload. Verify the endpoint 200 first; full procedure: the `hermes-agent` skill&#x27;s `references/gateway-controlpipe-bootstrap-diagnosis.md`. The &quot;0 friction / lots of Good&quot; case is the *opposite* — data flows, the lane values are just semantic (the model below).
+
+## Three decoupled axes (never conflated)
+1. **Value (trait)** = the lane&#x27;s recent-call accumulation (`_lane_accumulation`; stateless, no time decay). It is the raw &quot;how much activity.&quot; It is NEVER multiplied by confidence.
+2. **Confidence (bank support)** = a separate `support` field (e.g. `ratio` = samples/needed). It is NOT folded into the value. A thin bank lowers confidence, not value.
+3. **Dots (the visual)** = a per-ROW value fill (v0.1.23+): each row&#x27;s dot count comes from that row&#x27;s OWN value through the owner&#x27;s monotonic wave (`pulseRowDots`), so the meter and the hover tooltip — both driven by `pulseEntryValue` — always agree. The v0.1.21–v0.1.22 rank progressive line + peak-temper mapping is RETIRED: one lane peak (the top tool&#x27;s value) modulated every row by rank, so a stronger tool lower in the rank read FEWER dots than a weaker one at the top — the meter stopped being a value reading.
+
+## Owner-locked rules (cost time if re-litigated)
+- Do NOT multiply value × confidence in the backend. A heavily-used tool must read high even on a thin bank; multiplying &quot;zeros out&quot; the trait because the bank is thin. Confidence lives in the DOTS, not the value.
+- A thin bank TEMPERs the visual peak (reads at least ~half), NEVER near-zero and NEVER a maxed meter. Both &quot;0.33 because the bank is thin&quot; and &quot;a maxed 12-dot meter on a 1-sample bank (too confident)&quot; are wrong; the peak sits between, scaled by bank readiness.
+- No ad-hoc flat floors (&quot;every data cell shows ≥ N dots&quot;). The owner rejects bolting on 2/6/12 band numbers. Dots must come from a smooth principled mapping, not a patched floor. The one accepted exception: the v0.1.22+ PRESENCE floor (`pulsePresenceFloor`: a row that carries a value reads ≥1 dot) — that is a presence guarantee, not a magnitude band; do not &quot;simplify&quot; it away as a violation of this rule.
+- Objective friction is a capped HINT only (`objective_hint`); user-labeled friction is accumulated separately. They are NEVER summed (a user-labeled &quot;bad&quot; must not be diluted by objective call volume).
+
+## Dots mapping (per-row value fill) — the current implemented approach (v0.1.23, `ef9e4bc`)
+- Per row: `pulseRowDots(e) = round(pulseDotWave(pulseEntryValue(e)) × 12)` — the owner&#x27;s monotonic X-space wave applied to the row&#x27;s OWN value (value, else `e.momentum.value`). Rank is NOT a dot input.
+- The meter and the tooltip read the SAME expression (`pulseEntryValue`); if you ever see them diverge, that is the bug (symptom entry in pulse-pane-presence.md).
+- `pulsePresenceFloor(dots, e)`: a row that CARRIES a value (value or momentum, not null) is never a pitch-black row (min 1 dot); no value at all = honest 0. Kept from v0.1.22.
+- `pulseCellBase(lane, entry)` per-cell stable drift base (FNV-1a of lane|tool|value-bucket): a value change rotates ONLY its own row&#x27;s slot order; bubbles in other lanes leave the row byte-stable. Kept from v0.1.22.
+- The pane gates a lane on `value &gt; 0` (a 0.0 lane shows no dots — a rank-based lane selection used to put bubbles on 0.00 lanes).
+- RETIRED with the rank line (do NOT re-introduce): `rankLineDots` / `laneSignal` / the `lanePeak` derivation, and the peak temper `0.5 + 0.5·support.ratio` (its last implemented home was the lane peak). The owner-locked thin-bank-temper rule above still stands as SPEC — if bank-readiness must be visible in the dots, it has to re-enter through the value or the wave (owner decision), never as a rank temper.
+
+## Semantic lane value provenance: why &quot;0 friction / lots of Good&quot; (diagnostic recipe)
+When the owner reports &quot;I was rude/angry/obsessed and expected friction, but got 0 friction bubbles + lots of Good&quot; — this is NOT a rendering bug, it is two semantic properties of the lane values. Trace it, do not patch the dots:
+- **The friction lane value is None unless `pulse/feedback.py::detect_feedback` labels it.** The detector matches the user&#x27;s messages against `FEEDBACK_RULES`, a hardcoded **ENGLISH-only** phrase table (&quot;still broken&quot;, &quot;did not work&quot;, &quot;terrible&quot;, &quot;hate&quot;, &quot;bad&quot;, &quot;wrong&quot;, &quot;frustrated&quot;, …). Anger in another language (e.g. Russian: «блядь», «долбоебина», «хуйня») matches no rule → `detect_feedback` returns None → no user-friction prototypes accumulate → the friction lane value stays None → no friction-lane entry → **0 friction bubbles** — and there is a SECOND gate most real messages die on: the `MAX_WORDS` (12) short-utterance cap means any message over 12 words is never classified, matching phrase or not (one owner session&#x27;s last 50 turns: 47 died on the cap alone). The objective-friction bank (system errors) is a separate capped hint (`objective_hint`) and does not compensate for unlabeled user anger. **Owner ruling: do NOT extend `FEEDBACK_RULES` with multilingual keyword phrases** — the owner rejected that as language-ambiguous; their intended emotion path is the LLM&#x27;s reasoning messages (&quot;is the user upset?&quot;). Wiring boundary (CURRENT): `reasoning_seg` deltas feed TWO independent paths — (1) the PORTRAIT interpreted track (`Portrait.update_interpreted`), and (2) `pulse/upset.py::UpsetAccumulator.on_reasoning_seg` via `engine._on_reasoning_seg`, which computes per-session F&#x27;/tier plus a slow mood M and mirrors them through `_upset_persist_state` into `/pulse.upset`. The deterministic lane values still do NOT read that mirror: friction `value` remains user-label-only, so the reasoning path can show upset in `/pulse.upset` yet still cannot create friction-lane bubbles. Options are relaxing/removing the word cap and/or wiring the already-computed F&#x27; into friction as a SEPARATE reasoning channel (owner&#x27;s call) — never a new keyword list. A D5 good-reaction event resets F&#x27; to 0, so `upset.value == 0` does not prove the user was never upset in the session. The detector runs IN-PROCESS on every `pre_llm_call` (collector `_apply_explicit_feedback`), so label decisions survive backend-child downtime; only event/bank PERSISTENCE is lost in a worker-down window.
+- **The good lane is GOAL-ALIGNMENT driven, NOT &quot;the user said good&quot;.** `good_value = strongest_similarity(goal_vector, good_bank)` (`pulse/matrix.py`, mirrored in `dashboard/plugin_api.py`): cosine of the current goal vector against each tool&#x27;s GOOD prototype bank. (The value model since moved to channel-gated CALL-accumulation — see pulse-bridge-domain-notes.md &quot;GOOD/FRICTION value model&quot;; the diagnostic conclusion stands: the good lane never reads user sentiment.) During an active session where tools keep succeeding and the goal vector keeps advancing, the good lane keeps re-ranking → bubbles keep landing in the good column. So the owner&#x27;s UNDETECTED anger (no friction) + churning goal-alignment (lots of good) = exactly the &quot;0 friction, lots of Good&quot; observation.
+- **The two lanes are INDEPENDENT:** the good lane never reads user sentiment; the friction lane is gated by the English-only detector. A frustrated-but-productive session (tools succeed, owner angers in a non-detect language) reads &quot;all good, no friction&quot; until the owner&#x27;s fix lands (word cap relaxed and/or reasoning-sentiment wired in — per the owner ruling above, not language keyword expansion). This coupling also means a friction-gated visual effect (the portrait glitch, v0.1.26+) is DORMANT in exactly this scenario — it only fires once friction is actually detected.
+- **Reconstructing &quot;how it worked over the last N messages&quot;:** `detect_feedback` is a pure text→label function — replay it over recovered user texts (raw texts are NOT in the pulse DB; recovery via profile `state.db`, see pulse-bridge-domain-notes.md &quot;Telemetry DB forensics&quot;) and diff against `pulse_prototypes` (what actually persisted). Per-message verdicts: gate-skipped (&gt;MAX_WORDS) / no-phrase-match / labeled — the gate count is usually the headline. When a cap change is on the table, replay the SAME messages at caps 12/20/40/120 and report exact (friction labels, good labels, still-skipped) counts as a decision table; the owner picks, the agent does not. Confirm the bank side with `SELECT bank, count(*) FROM pulse_prototypes GROUP BY bank` — an absent `user_friction` row is the data signature that the detector never labeled anything.
+
+<mark class="mine">**D1-D6 update:** LLM reasoning is no longer folded ONLY into the portrait
+interpreted track — `UpsetAccumulator` scores it into F&#x27;/M, and the friction
+lane now carries a tier-gated pseudo-entry from that signal, attributed to
+the active tool via `last_tool` (owner choice (a)). The keyword detector is
+still a separate, capped channel; neither is a multilingual word list.</mark>
+
+## Owner style preference (first-class, applies to ANY visual/UI mapping, not just PULSE)
+When the owner wants a visual progression / mapping / meter (dots, scale, &quot;how it should look&quot;), do NOT guess a formula or bolt on ad-hoc floor numbers. Present CONCRETE NUMERIC OPTIONS — exact dot counts with worked examples, e.g. &quot;rank line: [8,6,4,3,1,1,0]&quot; — and let the owner PICK. Don&#x27;t &quot;fool around about N-N-N.&quot; If the same visual concept gets corrected twice, stop the incremental one-correction-at-a-time: revert to the clean base, re-read ALL the owner&#x27;s instructions in order, and land the coherent mapping in one pass (see SKILL.md &quot;When to Use&quot;).
+</code></pre></details><details class="doc filterable" data-text="portrait adaptive session model references/portrait-adaptive-model.md # portrait adaptive session model (v0.1.23, owner spec)
+
+the observed (session) portrait track in `perception/portrait.py` is a full
+adaptive dynamics model, not a fixed-target ema. it ships in `c11bb42`.
+
+## three independent quantities per dimension (none substitutes another)
+
+- **target** `t_d = clamp(0.5 + r_d/(2 r_d), 0, 1)`, recomputed on every
+  observation from the contrast `r_d = s_d - c_d` (per-dim strong threshold
+  `r_d`, fallback `strong_r_default = 0.5`; never forced-uniform). production
+  fits a per-dim dict from the repo&#x27;s own `labelled_fixture` via
+  `resemblance.fit_strong_thresholds(backend)` and passes it as
+  `portrait(strong_r=...)`, once per active backend (engine
+  `_ensure_portrait_thresholds`). `strong_threshold_from_pairs` defines the
+  scale as half the separation between the mean r of the positive and
+  negative labeled examples for that dimension. do not replace it with a
+  single global knob: it was tried and violates the spec (and under/over-
+  scales dimensions whose real contrasts differ by ~6x).
+  mapping: r=+r_d -&gt; 1.0, r=0 -&gt; 0.5, r=-r_d -&gt; 0.0.
+  **r here is the centered contrast** `r_d - mid_d`, where `mid_d =
+  (mean r_positive + mean r_negative)/2` from the same fixture
+  (`resemblance.fit_baselines`, `portrait(baselines=...)`). the anchor sets
+  are correlated: mid_d is +0.112 context, +0.074 analysis, -0.061
+  exploration. without centering, raw r=0 was not neutral and every prompt
+  pushed the same axes up/down — the observed &quot;same six-value pattern&quot;
+  bug (e.g. directness 0.514 / context 0.912 / exploration 0.370 /
+  analysis 0.925 / iteration 0.939 / scope 0.763 at friction-recovery t60).
+  centering preserves the spec invariant at the correct neutral point:
+  r = mid_d -&gt; q = 0 -&gt; no movement. no fixed target exists.
+- **confidence** `q_d = g_d(|r_d|, ...)`:
+  `clip01(|r_d|/r_d)` times optional `agreement`/`support`/`provenance`
+  multipliers (each [0,1], absent -&gt; 1.0, i.e. no invented boost/cut).
+  **symmetric in |r|** — a strong negative observation earns as much
+  confidence as a strong positive one. displayed confidence is a living ema:
+  `qs = (1-beta)*qs + beta*q`, `conf_beta = 0.25` (can grow and fall).
+- **value** `v_d`: follows the recomputed t with a confidence-gated speed,
+  applied exactly once per observation:
+  `alpha = alpha_max * q` (`alpha_max = 0.55`), step clipped to `±delta_max`
+  (`delta_max = 0.18`). `v_{t+1} = clip01(v_t + clip[±0.18](0.55*q*(t-v_t)))`.
+- **mismatch gain (owner 2026-11-17):** the step is multiplied by
+  `1 + gap_gain * |t-v| * (1-q)` (`gap_gain = 1.0`, ctor-overridable). a low-
+  confidence observation pointing far from the current value therefore gets
+  a significant call (0.9 -&gt; signal 0.1 corrects hard), while a near-value
+  gap stays linear and a value already below the signal is not lifted for
+  free. at q=1 the gain is exactly 1, so the pinned reference sequences
+  above are unchanged. delta_max still caps every step.
+
+these are owner &quot;starting parameters&quot;, not a new feature scale and not an
+artificial confidence boost.
+
+## invariant rules (do not re-litigate)
+
+- **no false motion to 0.** neutral evidence (r = mid_d, the fitted per-dim
+  baseline) -&gt; q=0 -&gt; the value does not move at all (target stays 0.5). absence of a positive signal is not
+  evidence of absence. only sustained negative contrast (c_d &gt; s_d) drives an
+  axis down, at the confidence-gated rate. there is **no time decay** and
+  **no low-confidence downward term** — neither invents motion.
+- **desktop geometry is a pure function of the updated v.** `effective()` in
+  `desktop/plugin.js` returns `deviation = (v-0.5)*2` (i.e. 2v-1). the old
+  `(2v-1)*confidence` re-multiply was removed — it re-compressed the
+  full-range dynamics. confidence survives only as the independent `strength`
+  data value, never folded back into the geometry. pinned by source-shape
+  asserts in `tests/test_desktop_portrait_engine.mjs`
+  (`deviation: (v - 0.5) * 2,` present, `* 2 * c` absent, `strength: c` present).
+- **track split.** the interpreted track keeps its old ema
+  (`base_alpha`/`max_step`) + bayesian confidence fold (`_step`). only the
+  observed/session track uses the adaptive model (`_step_observed`). don&#x27;t
+  cross the tracks.
+- **additive `targets` key** (the recomputed target view) rides on
+  `portrait.normalized()` / `snapshot()`, the engine `portrait_view()`, and
+  the dashboard `_portrait_shape()`. its **three shape-pin sites** (add the
+  key to each in the same commit):
+  1. `tests/test_perception_wiring.py` top-level `assert set(view) == {...}`
+     (empty shape);
+  2. `tests/test_s5_portrait_bridge.py` full-dict `shape == {...}`;
+  3. the strip source sha in `tests/test_desktop_perception_expansion.mjs`
+     (only if the key touches strip source).
+  the db fallback (`_portrait_db_fallback`) leaves `targets` none — it is not
+  persisted, never invented. when the owner asks whether the displayed values
+  are correct, check provenance first: `source_profile`, `targets`,
+  `confidence`, `agent`, and `perception.dim_signals` are all none on this
+  path (values come from `portrait_history`). say plainly that the values are
+  real persisted observations but are not auditable from the pane; then offer
+  the additive fix — persist per-dim `*_target` / `*_confidence` beside values
+  in `portrait_history` (schema bump + version pins + `plugin_host_child`
+  respawn) and fill only those columns in the fallback, leaving old rows none.
+  adjacent history rows can jump more than `delta_max` across calibration
+  commits/restarts — check timestamps before calling it a model violation.
+
+## per-dimension calibration (2026-11-17)
+
+a single global r_d is not the fix for weak portrait motion: the spec forbids
+a forced-uniform assignment and the fixture shows ~6x spread across dims
+(directness ~0.026, iteration ~0.017, context_richness ~0.103,
+analytical_depth ~0.099, exploration ~0.075, scope ~0.044 with the tier-0
+backend). `perception/resemblance.py::fit_strong_thresholds(backend)` derives
+each r_d from the labeled fixture using the active backend&#x27;s pinned
+resemblance math; `engine.py::_ensure_portrait_thresholds` applies it once per
+backend and resets on `/reset`. faults fall back to `strong_r_default`.
+measured 80-turn spans after per-dim fit + baseline centering: 0.807 / 0.762 /
+0.729 (max per-dim range 0.729, exploration), max step still capped at delta_max 0.18.
+
+## spec reference sequences (sustained strong signal, q=1, from v=0.52)
+
+- toward 1.0: 0.700, 0.865, 0.939, 0.973, 0.987
+- toward 0.0:  0.340, 0.153, 0.069, 0.031, 0.014
+
+pinned by `tests/test_s3_quality.py::test_two_sided_full_range_dynamics`.
+
+## served-view evidence (v10 schema)
+`portrait_history` now persists the per-dim `*_target` / `*_confidence`
+alongside each observed value, so the isolated dashboard&#x27;s db fallback can
+return real `targets`/`confidence` instead of all-none. old rows keep null
+and stay none (never invented). backend change: respawn `plugin_host_child`
+to load it.
+
+### coupled rules for paired per-dim columns
+- **generate the writer&#x27;s column list once and append in that exact order.**
+  when names are built as `[d_target, d_confidence]` per dimension (interleaved),
+  the writer must append target then confidence for each dimension — not all
+  targets followed by all confidences. a grouped append silently swaps values
+  into the wrong named columns, and an &quot;all non-none&quot; assertion will not catch
+  it. pin it with a test that writes distinct values per dimension and reads the
+  row back via `pragma table_info` column names.
+- **a schema bump breaks literal pins everywhere, not just in the migration
+  test.** grep for `current_schema_version ==`, `get_schema_version(...) ==`,
+  and `schema_version&quot;` / `&quot;schema_version&quot;` literals across the whole test
+  tree, then run the full suite: a meta-value pin in an unrelated backend test
+  is only surfaced by the full run.
+- **prove the fallback on a copy of the live db, never the live file**: copy to
+  scratch, `pa.set_db_path(copy)`, insert one synthetic row with a future `ts`,
+  call `_portrait_shape()`, assert `targets`/`confidence` are numbers. a past
+  `ts` (even a large-looking epoch literal) sorts below real rows and makes
+  the fallback look broken when it is not.
+
+## deploy note
+
+the python backend changes (`perception/portrait.py`, `engine.py`,
+`dashboard/plugin_api.py`) load once into the isolated `plugin_host_child`.
+after merging them, kill that one child (approval-gated; the gateway
+auto-respawns on the current code in ~30 s; post-kill 502s are the startup
+window and self-clear). the desktop pane js is picked up separately via the
+pane copy resync (copy `desktop/plugin.js` -&gt;
+`c:/users/user/appdata/local/hermes/desktop-plugins/its-in-your-head/plugin.js`).
+
+## agent-side ascii consumer — /mirror portrait draw
+
+`perception/portrait_ascii.py` (tests: `tests/test_portrait_ascii.py`) renders the
+current /portrait shape dict to a deterministic 25x14 7-bit-ascii face plus a
+six-axis evidence strip. wired as the `portrait draw` subcommand of `/mirror` in
+`commands.py` and listed in the pane&#x27;s `mirror_commands` (`/mirror portrait draw`).
+
+- **legacy consumer of the shared shape — it never invents raw text.** it reads only
+  the normalized /portrait shape: `dimensions/targets/confidence` (the six axes),
+  `live_expression` (transient channels), and `morphology` (`facewidth/headwidth/jaw/
+  eyeaspect/hairmass/shoulder` + treatment `line_density/echo_strength/
+  contour_asymmetry`). adding a new shape key does not break it (unknown keys are
+  ignored); renaming/removing one of these does — keep the key set in sync when you
+  rework the shape (same coupling as the &#x27;three shape-pin sites&#x27; above).
+- **expression gate:** the base expression is the axes-derived shared alias set
+  (openness/focus/warmth group sums + gaze/mouthtension/mouthlift/headtilt feature
+  formulas, mirroring `desktop/portrait-engine.mjs` default_aliases). the transient
+  `live_expression` channels override that base only while
+  `live_expression.stage != &quot;none&quot;` (a live gesture is present in-process). a
+  restarted/isolated dashboard half (neutral live) still shows the observed axes;
+  the neutral resting face appears only on genuinely empty evidence.
+- **guarded dual-import in `commands.py`:** the perception module is imported
+  `try: from .perception import portrait_ascii` (gateway loads the plugin as a
+  package) `except: from perception import portrait_ascii` (top-level/tests load
+  flat, no package context). any new agent-side module that `commands.py` imports
+  needs the same dual path, or the test suite (which imports `commands` top-level)
+  breaks with a relative-import error.
+- **contract:** deterministic (same shape -&gt; same face, always); 7-bit ascii only
+  (monospace alignment must survive discord/telegram/tui); fault-safe (any exception
+  degrades to the neutral face + a `(render fault — neutral face shown)` note, never
+  a crash). face-row features are drawn then the headtilt shear is applied to rows
+  2..10 as a block (shoulders stay put) — a test asserting a post-geometry position
+  must account for the shear, not just the un-sheared feature column.
+">
+<summary>PORTRAIT adaptive session model <span class="mono small">references/portrait-adaptive-model.md</span> <span class="badge other-badge">NOT AUTHORED BY ME</span> <span class="small">2026-11-17 19:26 · 11410 B</span></summary>
+<p class="note">My v10-schema paragraph was rewritten after I wrote it; current text below is NOT mine.</p><pre><code># PORTRAIT adaptive session model (v0.1.23, owner spec)
+
+The OBSERVED (session) portrait track in `perception/portrait.py` is a full
+adaptive dynamics model, NOT a fixed-target EMA. It ships in `c11bb42`.
+
+## Three independent quantities per dimension (none substitutes another)
+
+- **target** `T_d = clamp(0.5 + R_d/(2 r_d), 0, 1)`, RECOMPUTED on every
+  observation from the contrast `R_d = S_d - C_d` (per-dim strong threshold
+  `r_d`, fallback `STRONG_R_DEFAULT = 0.5`; NEVER forced-uniform). Production
+  fits a PER-DIM dict from the repo&#x27;s own `LABELLED_FIXTURE` via
+  `resemblance.fit_strong_thresholds(backend)` and passes it as
+  `Portrait(strong_r=...)`, once per active backend (engine
+  `_ensure_portrait_thresholds`). `strong_threshold_from_pairs` defines the
+  scale as HALF the separation between the mean R of the positive and
+  negative labeled examples for that dimension. Do not replace it with a
+  single global knob: it was tried and violates the spec (and under/over-
+  scales dimensions whose real contrasts differ by ~6x).
+  Mapping: R=+r_d -&gt; 1.0, R=0 -&gt; 0.5, R=-r_d -&gt; 0.0.
+  **R here is the CENTERED contrast** `R_d - mid_d`, where `mid_d =
+  (mean R_positive + mean R_negative)/2` from the same fixture
+  (`resemblance.fit_baselines`, `Portrait(baselines=...)`). The anchor sets
+  are correlated: mid_d is +0.112 context, +0.074 analysis, -0.061
+  exploration. Without centering, raw R=0 was NOT neutral and every prompt
+  pushed the same axes up/down — the observed &quot;same six-value pattern&quot;
+  bug (e.g. directness 0.514 / context 0.912 / exploration 0.370 /
+  analysis 0.925 / iteration 0.939 / scope 0.763 at friction-recovery t60).
+  Centering preserves the spec invariant at the correct neutral point:
+  R = mid_d -&gt; Q = 0 -&gt; no movement. No fixed target exists.
+- **confidence** `Q_d = g_d(|R_d|, ...)`:
+  `clip01(|R_d|/r_d)` times optional `agreement`/`support`/`provenance`
+  multipliers (each [0,1], absent -&gt; 1.0, i.e. no invented boost/cut).
+  **Symmetric in |R|** — a strong NEGATIVE observation earns as much
+  confidence as a strong positive one. Displayed confidence is a living EMA:
+  `Qs = (1-beta)*Qs + beta*Q`, `CONF_BETA = 0.25` (can grow and fall).
+- **value** `V_d`: follows the recomputed T with a confidence-GATED speed,
+  applied EXACTLY ONCE per observation:
+  `alpha = ALPHA_MAX * Q` (`ALPHA_MAX = 0.55`), step clipped to `±DELTA_MAX`
+  (`DELTA_MAX = 0.18`). `V_{t+1} = clip01(V_t + clip[±0.18](0.55*Q*(T-V_t)))`.
+- **mismatch gain (owner 2026-11-17):** the step is multiplied by
+  `1 + GAP_GAIN * |T-V| * (1-Q)` (`GAP_GAIN = 1.0`, ctor-overridable). A LOW-
+  confidence observation pointing FAR from the current value therefore gets
+  a significant call (0.9 -&gt; signal 0.1 corrects hard), while a near-value
+  gap stays linear and a value already below the signal is not lifted for
+  free. At Q=1 the gain is exactly 1, so the pinned reference sequences
+  above are unchanged. DELTA_MAX still caps every step.
+
+These are owner &quot;starting parameters&quot;, not a new feature scale and not an
+artificial confidence boost.
+
+## Invariant rules (do not re-litigate)
+
+- **No false motion to 0.** Neutral evidence (R = mid_d, the fitted per-dim
+  baseline) -&gt; Q=0 -&gt; the value does NOT move at all (target stays 0.5). Absence of a positive signal is not
+  evidence of absence. Only sustained NEGATIVE contrast (C_d &gt; S_d) drives an
+  axis down, at the confidence-gated rate. There is **no time decay** and
+  **no low-confidence downward term** — neither invents motion.
+- **Desktop geometry is a PURE function of the updated V.** `effective()` in
+  `desktop/plugin.js` returns `deviation = (v-0.5)*2` (i.e. 2V-1). The old
+  `(2V-1)*confidence` re-multiply was REMOVED — it re-compressed the
+  full-range dynamics. Confidence survives only as the independent `strength`
+  data value, never folded back into the geometry. Pinned by source-shape
+  asserts in `tests/test_desktop_portrait_engine.mjs`
+  (`deviation: (v - 0.5) * 2,` present, `* 2 * c` absent, `strength: c` present).
+- **Track split.** The INTERPRETED track keeps its old EMA
+  (`BASE_ALPHA`/`MAX_STEP`) + Bayesian confidence fold (`_step`). Only the
+  observed/session track uses the adaptive model (`_step_observed`). Don&#x27;t
+  cross the tracks.
+- **Additive `targets` key** (the recomputed target view) rides on
+  `Portrait.normalized()` / `snapshot()`, the engine `portrait_view()`, and
+  the dashboard `_portrait_shape()`. Its **three shape-pin sites** (add the
+  key to each in the SAME commit):
+  1. `tests/test_perception_wiring.py` top-level `assert set(view) == {...}`
+     (empty shape);
+  2. `tests/test_s5_portrait_bridge.py` full-dict `shape == {...}`;
+  3. the Strip source SHA in `tests/test_desktop_perception_expansion.mjs`
+     (only if the key touches strip source).
+  The DB fallback (`_portrait_db_fallback`) leaves `targets` None — it is not
+  persisted, never invented. When the owner asks whether the displayed values
+  are CORRECT, check provenance first: `source_profile`, `targets`,
+  `confidence`, `agent`, and `perception.dim_signals` are all None on this
+  path (values come from `portrait_history`). Say plainly that the values are
+  real persisted observations but are not auditable from the pane; then offer
+  the additive fix — persist per-dim `*_target` / `*_confidence` beside values
+  in `portrait_history` (schema bump + version pins + `plugin_host_child`
+  respawn) and fill ONLY those columns in the fallback, leaving old rows None.
+  Adjacent history rows can jump more than `DELTA_MAX` across calibration
+  commits/restarts — check timestamps before calling it a model violation.
+
+## Per-dimension calibration (2026-11-17)
+
+A single global r_d is NOT the fix for weak portrait motion: the spec forbids
+a forced-uniform assignment and the fixture shows ~6x spread across dims
+(directness ~0.026, iteration ~0.017, context_richness ~0.103,
+analytical_depth ~0.099, exploration ~0.075, scope ~0.044 with the tier-0
+backend). `perception/resemblance.py::fit_strong_thresholds(backend)` derives
+each r_d from the labeled fixture using the active backend&#x27;s pinned
+resemblance math; `engine.py::_ensure_portrait_thresholds` applies it once per
+backend and resets on `/reset`. Faults fall back to `STRONG_R_DEFAULT`.
+Measured 80-turn spans after per-dim fit + baseline centering: 0.807 / 0.762 /
+0.729 (max per-dim range 0.729, exploration), max step still capped at DELTA_MAX 0.18.
+
+## Spec reference sequences (sustained strong signal, Q=1, from V=0.52)
+
+- Toward 1.0: 0.700, 0.865, 0.939, 0.973, 0.987
+- Toward 0.0:  0.340, 0.153, 0.069, 0.031, 0.014
+
+Pinned by `tests/test_s3_quality.py::test_two_sided_full_range_dynamics`.
+
+## Served-view evidence (v10 schema)
+`portrait_history` now persists the per-dim `*_target` / `*_confidence`
+alongside each observed value, so the isolated dashboard&#x27;s DB fallback can
+return real `targets`/`confidence` instead of all-None. Old rows keep NULL
+and stay None (never invented). Backend change: respawn `plugin_host_child`
+to load it.
+
+### Coupled rules for paired per-dim columns
+- **Generate the writer&#x27;s column list ONCE and append in that exact order.**
+  When names are built as `[d_target, d_confidence]` per dimension (interleaved),
+  the writer must append target then confidence for each dimension — NOT all
+  targets followed by all confidences. A grouped append silently swaps values
+  into the wrong named columns, and an &quot;all non-None&quot; assertion will not catch
+  it. Pin it with a test that writes DISTINCT values per dimension and reads the
+  row back via `PRAGMA table_info` column names.
+- **A schema bump breaks literal pins everywhere, not just in the migration
+  test.** Grep for `CURRENT_SCHEMA_VERSION ==`, `get_schema_version(...) ==`,
+  and `schema_version&quot;` / `&quot;schema_version&quot;` literals across the whole test
+  tree, then run the FULL suite: a meta-value pin in an unrelated backend test
+  is only surfaced by the full run.
+- **Prove the fallback on a COPY of the live DB, never the live file**: copy to
+  scratch, `pa.set_db_path(copy)`, insert one synthetic row with a FUTURE `ts`,
+  call `_portrait_shape()`, assert `targets`/`confidence` are numbers. A past
+  `ts` (even a large-looking epoch literal) sorts below real rows and makes
+  the fallback look broken when it is not.
+
+## Deploy note
+
+The Python backend changes (`perception/portrait.py`, `engine.py`,
+`dashboard/plugin_api.py`) load once into the isolated `plugin_host_child`.
+After merging them, kill that one child (approval-gated; the gateway
+auto-respawns on the current code in ~30 s; post-kill 502s are the startup
+window and self-clear). The desktop pane JS is picked up separately via the
+pane copy resync (copy `desktop/plugin.js` -&gt;
+`C:/Users/user/AppData/Local/hermes/desktop-plugins/its-in-your-head/plugin.js`).
+
+## Agent-side ASCII consumer — /mirror portrait draw
+
+`perception/portrait_ascii.py` (tests: `tests/test_portrait_ascii.py`) renders the
+current /portrait shape dict to a DETERMINISTIC 25x14 7-bit-ASCII face plus a
+six-axis evidence strip. Wired as the `portrait draw` subcommand of `/mirror` in
+`commands.py` and listed in the pane&#x27;s `MIRROR_COMMANDS` (`/mirror portrait draw`).
+
+- **Legacy consumer of the shared shape — it never invents raw text.** It reads ONLY
+  the normalized /portrait shape: `dimensions/targets/confidence` (the six axes),
+  `live_expression` (transient channels), and `morphology` (`faceWidth/headWidth/jaw/
+  eyeAspect/hairMass/shoulder` + treatment `line_density/echo_strength/
+  contour_asymmetry`). Adding a NEW shape key does not break it (unknown keys are
+  ignored); RENAMING/REMOVING one of these does — keep the key set in sync when you
+  rework the shape (same coupling as the &#x27;three shape-pin sites&#x27; above).
+- **Expression gate:** the base expression is the axes-derived shared alias set
+  (openness/focus/warmth group sums + gaze/mouthTension/mouthLift/headTilt feature
+  formulas, mirroring `desktop/portrait-engine.mjs` DEFAULT_ALIASES). The transient
+  `live_expression` channels override that base ONLY while
+  `live_expression.stage != &quot;none&quot;` (a live gesture is present in-process). A
+  restarted/isolated dashboard half (neutral live) still shows the observed axes;
+  the neutral resting face appears only on genuinely empty evidence.
+- **Guarded dual-import in `commands.py`:** the perception module is imported
+  `try: from .perception import portrait_ascii` (gateway loads the plugin as a
+  package) `except: from perception import portrait_ascii` (top-level/tests load
+  flat, no package context). Any NEW agent-side module that `commands.py` imports
+  needs the same dual path, or the test suite (which imports `commands` top-level)
+  breaks with a relative-import error.
+- **Contract:** deterministic (same shape -&gt; same face, always); 7-bit ASCII only
+  (monospace alignment must survive Discord/Telegram/TUI); fault-safe (any exception
+  degrades to the neutral face + a `(render fault — neutral face shown)` note, never
+  a crash). Face-row features are drawn THEN the headTilt shear is applied to rows
+  2..10 as a block (shoulders stay put) — a test asserting a post-geometry position
+  must account for the shear, not just the un-sheared feature column.
+</code></pre></details><details class="doc filterable" data-text="owner diagnosis / code-first (not authored this session) references/owner-diagnosis-and-code-first.md # owner-facing diagnosis: audit data, then show code
+
+this is the reporting workflow for iyh symptom work. read it before answering a report about bubbles, lane values, friction, or portrait correctness.
+
+## rule 1 — a visual fix is not a completed diagnosis
+when the owner reports a visual symptom, tune the renderer only after auditing the data in the same pass. a working animation with unreported lane values is an incomplete answer.
+- mint a fresh profile session-ticket for every `/pulse` / `/portrait` http probe: tickets are single-use, so reusing one returns 401 and looks like a dead endpoint.
+- read `/pulse` lanes (friction/good/goal/live values + `support`), `upset`, and `/pulse` provenance; read `/portrait` `source_profile`, `targets`, `confidence`, `agent`, `perception.dim_signals`, then `portrait_history` if those are none. state plainly when values are real persisted observations but not auditable from the pane.
+- why: the owner treats a missing data-correctness report as the main omission, not a minor follow-up.
+
+## rule 2 — code first, menus later
+for a model/backend decision, bring code, not abstract multiple-choice prose:
+- name exact files/functions/formulas and the one genuinely owner-owned decision;
+- either apply the additive patch on the feature branch, or write a `.patch` under `.hermes/plans/` and quote its core in chat;
+- if the owner says they do not understand, answer with the concrete diff, not another explanation layer.
+why: this owner decides from code they can see; a menu without the change reads as avoidance.
+
+## rule 3 — measured rows, not adjectives
+present evidence as exact decision tables (detector cap replay: labels/skipped per cap; bank counts from `select bank, count(*) from pulse_prototypes group by bank`; replay verdicts). never say &quot;many&quot; or &quot;most&quot; where counts are available. the owner picks the option; the agent supplies the measured rows.
+
+## rule 4 — distinguish model from detector from renderer
+friction 0 can be correct (no labels persisted) while still being useless (word cap + english phrase table). upset f&#x27; can be live in `/pulse.upset` while the friction lane ignores it. portrait values can move while `targets`/`confidence` are none on the fallback path. say which layer produced the number before proposing a fix.
+
+## rule 5 — &quot;apply patch and run tests&quot; means live proof
+on that instruction: implement, run the full gate set (not only the targeted
+file), deploy/respawn the isolated child when backend code changed, then report
+measured live facts — endpoint status, schema/field values, test counts, and the
+current honest zero/none state. &quot;done&quot; without live numbers is not a result.
+
+## rule 6 — editing pitfalls that cost a gate cycle
+- anchor test insertions on a comment or blank line, not on an existing test&#x27;s signature line. if a signature must be the anchor, copy it byte-identically into the replacement — a dropped fixture parameter becomes a `fixturefunctiondefinition` at runtime and fails far from the edit. verify fixture signatures in `git diff` on test files before running gates.
+- a green targeted subset is not a release claim: after any schema/model change run the full pytest suite, because literal version pins and stale shape assertions hide in unrelated backend tests.
+">
+<summary>Owner diagnosis / code-first (not authored this session) <span class="mono small">references/owner-diagnosis-and-code-first.md</span> <span class="badge other-badge">NOT AUTHORED BY ME</span> <span class="small">2026-11-17 19:27 · 3329 B</span></summary>
+<p class="note">Recently modified; not touched by my skill_manage calls.</p><pre><code># Owner-facing diagnosis: audit data, then show code
+
+This is the reporting workflow for IYH symptom work. Read it before answering a report about bubbles, lane values, friction, or portrait correctness.
+
+## Rule 1 — a visual fix is not a completed diagnosis
+When the owner reports a visual symptom, tune the renderer only AFTER auditing the data in the same pass. A working animation with unreported lane values is an incomplete answer.
+- Mint a FRESH profile session-ticket for every `/pulse` / `/portrait` HTTP probe: tickets are single-use, so reusing one returns 401 and looks like a dead endpoint.
+- Read `/pulse` lanes (friction/good/goal/live values + `support`), `upset`, and `/pulse` provenance; read `/portrait` `source_profile`, `targets`, `confidence`, `agent`, `perception.dim_signals`, then `portrait_history` if those are None. State plainly when values are real persisted observations but not auditable from the pane.
+- WHY: the owner treats a missing data-correctness report as the main omission, not a minor follow-up.
+
+## Rule 2 — code first, menus later
+For a model/backend decision, bring CODE, not abstract multiple-choice prose:
+- name exact files/functions/formulas and the one genuinely owner-owned decision;
+- either apply the additive patch on the feature branch, or write a `.patch` under `.hermes/plans/` and quote its core in chat;
+- if the owner says they do not understand, answer with the concrete diff, not another explanation layer.
+WHY: this owner decides from code they can see; a menu without the change reads as avoidance.
+
+## Rule 3 — measured rows, not adjectives
+Present evidence as exact decision tables (detector cap replay: labels/skipped per cap; bank counts from `SELECT bank, count(*) FROM pulse_prototypes GROUP BY bank`; replay verdicts). Never say &quot;many&quot; or &quot;most&quot; where counts are available. The owner picks the option; the agent supplies the measured rows.
+
+## Rule 4 — distinguish model from detector from renderer
+Friction 0 can be correct (no labels persisted) while still being useless (word cap + English phrase table). Upset F&#x27; can be live in `/pulse.upset` while the friction lane ignores it. Portrait values can move while `targets`/`confidence` are None on the fallback path. Say which layer produced the number before proposing a fix.
+
+## Rule 5 — &quot;apply patch and run tests&quot; means live proof
+On that instruction: implement, run the FULL gate set (not only the targeted
+file), deploy/respawn the isolated child when backend code changed, then report
+measured live facts — endpoint status, schema/field values, test counts, and the
+current honest zero/None state. &quot;Done&quot; without live numbers is not a result.
+
+## Rule 6 — editing pitfalls that cost a gate cycle
+- Anchor test insertions on a comment or blank line, not on an existing test&#x27;s signature line. If a signature must be the anchor, copy it BYTE-IDENTICALLY into the replacement — a dropped fixture parameter becomes a `FixtureFunctionDefinition` at runtime and fails far from the edit. Verify fixture signatures in `git diff` on test files before running gates.
+- A green targeted subset is not a release claim: after any schema/model change run the FULL pytest suite, because literal version pins and stale shape assertions hide in unrelated backend tests.
+</code></pre></details><details class="doc filterable" data-text="pulse bridge domain notes (not authored this session) references/pulse-bridge-domain-notes.md # pulse bridge — domain notes (reader/mirror pitfalls)
+
+topical depth behind the pulse cross-process bridge pointer in skill.md. the always-on invariants (single ddl source, i/o-free hot path, dashboard mirror identity, fallback contract) live in skill.md; this file carries the diagnosis and fixture pitfalls.
+
+## fallback row-selection readers: skewed-distribution tests
+- a last-n / latest-row fallback silently breaks when the user&#x27;s n most recent rows all hit one pattern key — every other key then renders &#x27;-&#x27; in the pane, which looks like &#x27;missing data&#x27; while the writer side is fine. diagnose the reader, not the writer.
+- every such reader carries a test where the n newest rows share one key and the other keys&#x27; entries still surface.
+- a selection-semantic change (last-n → per-key-latest) is a behavior change: pin the exact entry shape preserved in the spec, and the parent owns updating the tests that pin the old single-entry expectations.
+
+## producer/consumer keying mismatch (all-empty pane block)
+- a bridge that rekeys a producer&#x27;s dict under a different key namespace than the producer actually emitted (e.g. per-pattern signal names re-keyed as per-dimension axes) makes every consumer lookup miss → all-none values, and shape-pin tests still pass because they pin the key set and value types, not the values.
+- confirm with a pure-function probe (import the producer, print its output&#x27;s keys; print the consumer&#x27;s lookup keys side by side) before writing the fix — the empty block is the symptom, the key mismatch is the cause, the renderer is innocent.
+- fix side of the mismatch: source per-axis values from the view layer&#x27;s gated dicts, not the raw snapshot track dicts. a raw track dict can hold values even when its evidence gate is closed (e.g. the interpreted track populated while the reasoning-evidence count is 0), so reading it directly leaks non-none signals into the no-evidence case and breaks the all-none pin. compute the gated values (has_observed / has_interpreted) in the view function before the consumer call and pass them in; gate structure changes when the consumer changes.
+- pin the fix in both directions in one regression test: a populated case (assert at least one non-none value, proving the keys now resolve) and a no-evidence case (assert all none, proving the gate still closes).
+- owner ruling: an all-empty diagnostic block in the pane is a canary — fix the producer, never hide or delete the block, so a future regression is visible at a glance. when the user offers hide-vs-fix options for a data-shape bug, the standing choice is fix-backend + keep-the-surface + regression pin.
+
+## encoder-space provenance gate (a semantic lane empty even though its db rows exist)
+the sibling of the keying-mismatch above: the value is computed but gated out because the
+read side&#x27;s active vector-space differs from the encoder the write side persisted vectors
+under.
+- the write side persists every derived vector under the active encoder: `pulse_goal.backend`
+  (the goal row) + each bank&#x27;s `model_version` + each capsule&#x27;s provenance. the read side
+  (`pulse/matrix.py`) gates all of them against the active space: `_goal_gate` drops the goal
+  vector when `pulse_goal.backend != vector_space[&#x27;id&#x27;]`; `_vec_scores` zeros a bank whose
+  dim != the space dim; `_vec_supports` zeros provenance whose (backend, model_version) !=
+  the active (id, model_version).
+- root cause of a permanently-empty goal lane: `/pulse` built `vector_space[&#x27;id&#x27;]` from
+  `_settings_current()` — the in-memory c4 default (`tier-0`) — while the write side (gateway
+  engine, using the persisted `tier-1-onnx`) recorded `pulse_goal.backend=&#x27;tier-1-onnx&#x27;`.
+  mismatch -&gt; `_goal_gate` drops the goal -&gt; every goal-lane value is none even with a live
+  `pulse_goal` row. the pane child&#x27;s settings view does not see the persisted override (that
+  is `_pane_settings()`), so it fell back to the default.
+- fix (landed, owner-approved): `/pulse` reads the persisted `perception.encoder` from `meta`
+  `plugin_settings` off the same already-open conn (a conn-local read, not a new db open) and
+  lets it win for `active_encoder`. general rule: the read side&#x27;s vector-space identity must
+  come from the same persisted source the write side uses, never from the in-memory default.
+- symptom checklist: `pulse_goal` row present + `backend` = some encoder, but every
+  goal-lane value is none -&gt; compare that `backend` to what the read side&#x27;s settings view
+  resolves to; if they differ, that is the bug (not a meter/threshold/empty-bank issue).
+- read-only verification of the exact pane payload (no pane token, no mutation): from the
+  repo root, `import dashboard.plugin_api as pa; pa.set_db_path(&lt;live data.db&gt;);
+  shape = pa._pulse_shape()` — `set_db_path` is the test hook that redirects every route to a
+  file. assert `shape[&#x27;lanes&#x27;][&#x27;goal&#x27;]` carries values; run it before the fix to confirm the
+  all-none symptom and after to confirm the gate now passes.
+
+## encoder tier switch → mixed-dim pulse bank (write-path cosine crash + gate every cosine site)
+sibling of the &quot;encoder-space provenance gate&quot; above, but on the write side: flipping
+`perception.encoder` between tiers (tier-0 = 256-dim sketch vs tier-1-onnx = 384-dim) leaves
+the persisted pulse bank holding vectors from both spaces — `pulse_prototypes`,
+`pulse_capsules`, and the rolling reference windows all outlive the switch.
+- read side is already safe: the provenance gate above (`_vec_scores` / `_gated_bank`) drops
+  foreign-dim vectors, so a thin active space renders as weak/empty lane values, never a crash.
+- write side is not gated and crashes: the gateway engine&#x27;s `_update_patterns_and_persist` →
+  `perception/patterns.py::score_turn` and `perception/reference.py::ood_drift_for` call
+  `resemblance.cosine` on every (current_vector, bank_vector) pair; a 384 current against a
+  stale 256 bank vector raises `valueerror: dimension mismatch: 384 vs 256` on every turn, so
+  the good/friction banks stop persisting. a read-side probe (`_pulse_shape()` on the live db)
+  shows the thin active space but does not surface this crash — the tell is a recurring
+  `valueerror: dimension mismatch` traceback under `score_turn` in
+  `profiles/plugin-studio/logs/gateway.log`.
+- fix: gate by dimension at every cosine site. in `score_turn`, skip any anchor whose dim !=
+  the current vector&#x27;s dim (none affinity — downstream already treats none as &quot;not scored&quot;); in
+  `ood_drift_for`, skip any window `ref_vec` whose dim != the input&#x27;s. rule: a foreign-space
+  vector is &quot;not comparable,&quot; never an error — never let `cosine` raise across spaces.
+- detect the mixed bank first: count vector dims per table — `collections.counter` over the
+  unpacked length of every `pulse_prototypes` / `pulse_capsules` row (float32 struct-packed
+  blobs, `&lt;nf`). a mixed counter (both 256 and 384) confirms the switch; single-dim means
+  already consistent.
+- after the gate lands the active space refills as new turns flow; stale foreign-space vectors
+  are inert (auto-gated) — purging is optional cleanup, not required.
+- load timing: `perception/` is the write path → the fix takes effect on the next gateway
+  restart; a pane-child respawn only reloads the read path, so it does not pick this up.
+
+## v9 canonical common vector space (supersedes the dim-gate-only + provenance-gate rules above)
+the dim-gate rule above leaves the bank holding two spaces (256 + 384) and just auto-gates the foreign ones — safe but the data is split, so a tier switch still orphans half the bank. v9 makes 256 the single stable base space so tier-1 (384-d onnx) and the tier-0 (256-d) fallback share one bank and the encoder toggles safely on/off:
+- `perception/canonical.py`: `canonical_dim = 256`, `canonical_space()` (the descriptor `/pulse` reads), `to_canonical(vec)` — 256-d input is identity (+l2 normalize), any other dim is folded by a deterministic seeded sparse random projection (johnson–lindenstrauss; cosine preserved ~0.98) so the fold is stable + idempotent; `is_canonical()` = already 256.
+- write boundary: `pulse/persistence.pack_vector` canonicalizes every pulse vector (prototypes, capsules, goal) before it lands in a blob — the db holds one 256-d space regardless of which encoder produced the input (no mixed-dim bank at rest).
+- gates are dimension-only, not provenance: `pulse/matrix.py` (`_vec_supports` / `_goal_gate`), `perception/patterns.score_turn`, and `perception/reference.ood_drift_for` skip a different-dim vector (never `cosine`-across-spaces → never `valueerror: dimension mismatch`). now that everything is 256 at rest the dim gate is belt-and-braces, not the primary protection.
+- read side: `/pulse` builds `vector_space` from `canonical.canonical_space()` (the 256-d base), not the active encoder — this suppresses the &#x27;read the persisted `perception.encoder`&#x27; fix in the &#x27;encoder-space provenance gate&#x27; section above: the goal lane is no longer dropped on an encoder mismatch; only a dim mismatch is skipped.
+- one-shot migration: `storage/migration.canonicalize_pulse_vectors()` (bumps `current_schema_version` to 9) folds every legacy non-256 pulse row into 256 on bootstrap — idempotent (all-canonical → 0 rewrites). run it against the live profile db via `storage.migration.schema_bootstrap(conn)` (owns its txn).
+- verify the fold: `counter(dim)` over the unpacked blobs of `pulse_prototypes` / `pulse_capsules` / `pulse_goal` → a single-dim (256) counter after migration (a mixed 256/384 counter is the pre-migration symptom); then `pa.set_db_path(&lt;live data.db&gt;); pa._pulse_shape()` → goal/good/friction lanes carry values, not all-none.
+- test pins: `tests/test_pulse_lanes.py` now pins the dim-only gate (all dim-compatible vectors score + support regardless of backend tag; a wrong-dim goal is still gated out); new `tests/test_canonical.py` (projection determinism + cosine preservation) + `test_v9_canonicalizes_pulse_vectors`.
+
+## version-bump orphans hardcoded schema pins (generalize across the whole test tree)
+any `current_schema_version` bump orphans literal pins. grep all forms before
+claiming the bump is done: `current_schema_version ==`, `get_schema_version(...)
+==`, and `&quot;schema_version&quot;` value comparisons (e.g. a backend reset test pins
+the meta string). update the literals in the same commit, then run the full
+pytest suite — targeted tests miss pins in unrelated backend files. a green
+subset is not evidence the version bump is clean.
+
+## pulse stays a pure embedding/structural heuristic — no per-language word lists
+do not extend the pulse classifier with language-specific lexicon (no russian/cyrillic or any other-language word list, even to &#x27;help&#x27; classify short messages). the owner&#x27;s emotion signal comes from the llm reasoning track, not keyword/lexicon expansion (owner: the system is a pure heuristic, no per-language words).
+
+## live-lane visibility diagnostics (&quot;pipeline healthy but nothing animates&quot;)
+- only the cap-4 live cells animate: a tool ranked below the cap has its events held (current code: an unbounded in-memory fifo, re-resolved by `repromoteheld` on a ranking shift). &quot;no bubbles at all&quot; is usually a ranking outcome, not a delivery bug — prove it before touching the transport: query the profile db&#x27;s `pulse_tools` + `pulse_capsules`, compute each tool&#x27;s recent vs cumulative share, and map the result onto the lane sort key. if the owner&#x27;s heaviest-used tools sit below cap 4, the cause is the model, not 502s or polling.
+- momentum-inversion trap: the per-tool recent feed is hard-capped (32 capsules, enforced in both the in-memory deque and the db), so `recent_share` is uniform across active tools and `surge = recent_share − cum_share` penalizes high-cumulative tools — the owner&#x27;s main tools &quot;cool&quot; and sink below the cap. a flat &quot;recent&quot; column (every active tool reading the cap value) is the tell: the cap, not the activity, is the signal.
+- latency-model trap: never diagnose &quot;bubbles are slow&quot; with the poll constants — they are idle safety-nets (with the activity cursor, an idle poll is a no-op); the real activity→bubble latency is the tick reducer window (~1.3 s) and the tick push is the primary path. verify the fast path by checking the emission side: `hermes_cli.plugin_events.broadcast_plugin_event` must be importable in the gateway&#x27;s process tree (the plugin-host child never emits); a guarded import failure silently degrades to polling with no pane-visible error.
+- owner-locked next model (spec `.hermes/plans/pulse-live-velocity-and-hold-model.md`; implement only on the owner&#x27;s explicit go, in the spec&#x27;s own order): (a) live rank goes velocity-primary — per-tool `count(tool_start)` over a rolling window off the persisted `events` table (`idx_events_tool`); an additive `event_rates=none` input keeps the legacy sort byte-identical. (b) the unbounded in-memory held fifo is replaced by a per-tool cursor into `events` + filo (newest-first) flush when the tool&#x27;s cell turns visible — the db is the &quot;external toolkit&quot;. (c) reducer window → ~850 ms and `pulse_poll_ms` (a 15 s vestige of the retired hourly-heat lane) → 5000. contract surface: `/pulse` is planned (additive query params legal, no new route), c2 event pins untouched, zero ddl changes (c3-safe).
+
+## good/friction value model — channel-gated call-accumulation (supersedes the old similarity value)
+the owner&#x27;s standing question: &quot;we ran a big session with tons of calls — why did we only get a couple ready·weak?&quot; read `pulse/matrix.py` before answering — do not assert lane values from memory; the value model changed and the old &quot;value = similarity&quot; description below is superseded (kept only as history).
+- **value = `1 − exp(−n / pulse_accum_half_life)` (half-life 8) — a call-accumulation, not a similarity.** `n` = the tool&#x27;s recent capsules whose `strongest_similarity` to its own labeled bank ≥ the lane threshold (good 0.6 / friction 0.4). 0-baseline + quality-gated (no labeled bank → 0.00); decays as the bounded capsule window rolls out (no clock). a big session with many calls that match the tool&#x27;s labeled bank does raise the value (channel-gated: only similar calls count); a flood of dissimilar or unlabeled calls does not.
+- **the old single-prompt similarity is now the `similarity` sub-field** (evidence only). the pane&#x27;s dot meter + zero-gate use the accumulated `value`; confidence stays the bank&#x27;s `state`/`support`, so a provisional lane shows its real value, not 0.00. the owner&#x27;s earlier &quot;does the sample ratio degrade later calls&quot; worry is settled the other way: the value rises with accumulating matching calls.
+- **state/level mapping (unchanged):** `empty` = no goal context; `learning` = context but 0 labeled evidence; `provisional` = 0 &lt; support &lt; min; `ready` = support ≥ min. level is independent of state: `value &lt; threshold` → `weak`, `≥ threshold` → `strong` (friction 0.4 / good 0.6 / goal 0.8).
+- **diagnose against the owner&#x27;s stated distribution, not a synthetic spread:** when the owner quotes real lane counts, mirror that in the offline fixture; when `/pulse` is unreachable, the realistic-shape offline fixture is the only honest proof — say the endpoint is down rather than guess.
+- **mirror + pin in the same commit:** changing value semantics in `pulse/matrix.py` requires the dashboard `_pulse_shape` mirror + `tests/test_pulse_lanes.py`&#x27;s exact-key pin (adds `similarity`, value → 0.00) + the accumulation-curve test (0.31/0.53/0.78 for n=3/6/12).
+
+### p2 v0.1.20 — value ≠ confidence (supersedes the p2 balancer ceiling)
+the owner rejected the support-gated ceiling: capping value by the bank&#x27;s support read a high-activity thin bank as ~0 (0.98 × ⅓ = 0.33 → the owner&#x27;s &#x27;the total is 0&#x27;), conflating measurement magnitude with measurement quality. revert it — value and confidence are decoupled:
+- **value = pure channel-gated call-accumulation, no support multiplication.** confidence stays the separate `support` field (count/required/ratio) that sets state (provisional/ready) but never scales the value; a few calls above the floor reach a valuable score even on a thin bank. remove the `_accum_ceiling` helper + every `* ceiling` term (good, friction, objective_hint).
+- **the &#x27;objective never conflated&#x27; invariant survives unchanged:** friction display `value` = user-labeled accumulation only (0.0 with no user labels). objective friction = a separate capped hint `objective_hint = min(obj_accumulation, pulse_obj_hint_cap=0.30)` — always &lt; the 0.4 friction &#x27;strong&#x27; threshold, never summed, no confidence multiplication.
+- **pane coupling:** the 0.00 friction value still must not receive a whoop-up (`dominantlanefor` gates on value &gt; 0); a 0.00 cell shows the evidence floor instead (`pulse-pane-presence.md` v0.1.20). change the value model + the floor in the same commit.
+- **mirror + pin:** removing the ceiling reverts the thin-bank accumulation-curve fixture to pure accumulation (1-sample bank + 8 matching → 0.6321 &#x27;strong&#x27;, confidence 1/3 as a separate `support` field); the dedicated test is now `test_value_decoupled_from_confidence` (thin bank → full accumulation value, confidence separate; objective hint capped + separate; no user labels → value 0.0). the dashboard `_pulse_shape` mirror + `tests/test_pulse_lanes.py` exact-key pin move with it.
+
+### p2 balancer — support-gated ceiling + objective-never-conflated (reverted by v0.1.20; kept as history)
+the raw call-accumulation above saturates to &quot;strong&quot; from a thin bank via recency volume — a 1-sample good bank + 32 matching capsules → 0.98, and a thin objective-friction bank across ~17 tools → 0.98 for every busy tool. that reads &quot;too ahead.&quot; fix, in `pulse/matrix.py` (not by fudging the lane threshold):
+- **support-gated ceiling** `_accum_ceiling(count, required) = min(1.0, count/required)`. lane `value = accumulation * ceiling`: good caps by the good bank&#x27;s gated support, friction caps by the user-friction bank&#x27;s. a thin bank (1/3) caps at ⅓ → a 0.98 good lane → 0.33 (weak); a full bank (3/3) is uncapped. the value earns strong only as the bank fills to `required` — the ceiling scales with readiness, so it degrades a thin bank without hiding real volume.
+- **objective friction is never conflated into the friction value** (the module-header invariant &quot;friction-user and friction-objective … never conflated&quot; — p2&#x27;s original line summed `user + obj`, violating it). the friction display `value` = user-labeled accumulation only (support-gated; 0.0 with no user labels — the quality gate, not a cheat). objective friction is a separate capped hint `objective_hint = min(obj_accumulation, pulse_obj_hint_cap=0.30) * ceiling(obj_support)` — always &lt; the 0.4 friction &quot;strong&quot; threshold, never summed; exposed as `objective_hint`/`objective_hint_cap` sub-fields.
+- **the 0.00 value couples to the pane:** a 0.00 good/friction cell must not receive a whoop-up — `dominantlanefor` gates semantic lanes on value &gt; 0 (see `pulse-lane-layout-flight.md` &quot;bubble routing&quot;). change the value model + the pane landing rule in the same commit.
+- **mirror + pin:** adding `objective_hint`/`user_accumulation` sub-fields + the ceiling breaks the exact-key pin; the accumulation-curve fixtures need full banks (ceiling 3/3 = 1.0) to test pure accumulation, plus a dedicated thin-bank + objective-only balancer test (thin good 1/3 → value ×⅓; objective-only friction → value 0.0 + objective_hint ≤ 0.30).
+
+### (history) prior model — value as single-prompt similarity
+superseded by the channel-gated accumulation above. kept only so a future reader knows what the old &quot;couple ready·weak&quot; answer referred to: value was `cosine(goal_vector, labeled bank)` via `strongest_similarity`, and a flood of unlabeled calls added nothing (only consistent goal-matching labeled examples raised it); the support ratio set state (provisional/ready) and broke the friction user/objective tie. that is no longer how the value is computed.
+
+## telemetry db forensics (pulse `data.db` + profile `state.db`)
+owner question class: &quot;how did the pipeline actually handle my last n user messages?&quot; — answer from data, not memory:
+- **never `select *` from the pulse `meta` table:** `meta.reference_state` is a 200kb+ derived-state blob (l2 vectors + live counts) that floods any output; query explicit keys only.
+- **pulse `events.user_message` is always null** (privacy cutover; only `user_chars` persists). recover what the user actually said from the profile&#x27;s `state.db` `messages` table (`role=&#x27;user&#x27;`). two traps: (1) compaction prunes pre-compaction rows — &quot;last 50&quot; may recover far fewer; (2) one conversation spans multiple `session_id`s across desktop-app restarts — union the candidate ids ordered by timestamp.
+- **replay is deterministic:** `pulse/feedback.py::detect_feedback` is a pure text→label function — re-run it over the recovered texts to reconstruct exactly what the live pipeline would have labeled, then diff against `pulse_prototypes` (banks actually persisted; labels applied while the metrics worker was down can be missing from the db even though the decision ran in-process). per-message verdicts: gate-skipped (&gt;max_words), no-phrase-match, labeled.
+- **msys heredoc trap for these probes:** analysis scripts with nested quotes / f-string escapes break inside `python - &lt;&lt;&#x27;eof&#x27;` in the msys terminal — write the probe to a scratch file and run that instead.
+">
+<summary>PULSE bridge domain notes (not authored this session) <span class="mono small">references/pulse-bridge-domain-notes.md</span> <span class="badge other-badge">NOT AUTHORED BY ME</span> <span class="small">2026-11-17 19:26 · 21658 B</span></summary>
+<p class="note">Recently modified; not touched by my skill_manage calls.</p><pre><code># PULSE bridge — domain notes (reader/mirror pitfalls)
+
+Topical depth behind the PULSE cross-process bridge pointer in SKILL.md. The always-on invariants (single DDL source, I/O-free hot path, dashboard mirror identity, fallback contract) live in SKILL.md; this file carries the diagnosis and fixture pitfalls.
+
+## Fallback row-selection readers: skewed-distribution tests
+- A last-N / latest-row fallback silently breaks when the user&#x27;s N most recent rows ALL hit one pattern key — every other key then renders &#x27;-&#x27; in the pane, which looks like &#x27;missing data&#x27; while the writer side is fine. Diagnose the READER, not the writer.
+- Every such reader carries a test where the N newest rows share one key and the other keys&#x27; entries still surface.
+- A selection-semantic change (last-N → per-key-latest) is a behavior change: pin the exact entry shape preserved in the spec, and the parent owns updating the tests that pin the old single-entry expectations.
+
+## Producer/consumer keying mismatch (all-empty pane block)
+- A bridge that REKEYS a producer&#x27;s dict under a different key namespace than the producer actually emitted (e.g. per-pattern signal names re-keyed as per-dimension axes) makes every consumer lookup miss → all-None values, and shape-pin tests still pass because they pin the key SET and value TYPES, not the values.
+- Confirm with a pure-function probe (import the producer, print its output&#x27;s keys; print the consumer&#x27;s lookup keys side by side) BEFORE writing the fix — the empty block is the symptom, the key mismatch is the cause, the renderer is innocent.
+- Fix side of the mismatch: source per-axis values from the view layer&#x27;s GATED dicts, not the raw snapshot track dicts. A raw track dict can hold values even when its evidence gate is closed (e.g. the interpreted track populated while the reasoning-evidence count is 0), so reading it directly leaks non-None signals into the no-evidence case and breaks the all-None pin. Compute the gated values (has_observed / has_interpreted) in the view function BEFORE the consumer call and pass them in; gate structure changes when the consumer changes.
+- Pin the fix in BOTH directions in one regression test: a populated case (assert at least one non-None value, proving the keys now resolve) and a no-evidence case (assert all None, proving the gate still closes).
+- Owner ruling: an all-empty diagnostic block in the pane is a canary — fix the producer, never hide or delete the block, so a future regression is visible at a glance. When the user offers hide-vs-fix options for a data-shape bug, the standing choice is fix-backend + keep-the-surface + regression pin.
+
+## Encoder-space provenance gate (a semantic lane empty even though its DB rows exist)
+The sibling of the keying-mismatch above: the value IS computed but GATED OUT because the
+READ side&#x27;s active vector-space differs from the encoder the WRITE side persisted vectors
+under.
+- The write side persists every derived vector under the active encoder: `pulse_goal.backend`
+  (the goal row) + each bank&#x27;s `model_version` + each capsule&#x27;s provenance. The read side
+  (`pulse/matrix.py`) gates all of them against the ACTIVE space: `_goal_gate` drops the goal
+  vector when `pulse_goal.backend != vector_space[&#x27;id&#x27;]`; `_vec_scores` zeros a bank whose
+  dim != the space dim; `_vec_supports` zeros provenance whose (backend, model_version) !=
+  the active (id, model_version).
+- Root cause of a permanently-empty GOAL lane: `/pulse` built `vector_space[&#x27;id&#x27;]` from
+  `_settings_current()` — the in-memory C4 DEFAULT (`tier-0`) — while the write side (gateway
+  engine, using the PERSISTED `tier-1-onnx`) recorded `pulse_goal.backend=&#x27;tier-1-onnx&#x27;`.
+  Mismatch -&gt; `_goal_gate` drops the goal -&gt; every goal-lane value is None even with a live
+  `pulse_goal` row. The pane child&#x27;s settings view does NOT see the persisted override (that
+  is `_pane_settings()`), so it fell back to the default.
+- Fix (landed, owner-approved): `/pulse` reads the PERSISTED `perception.encoder` from `meta`
+  `plugin_settings` off the SAME already-open conn (a conn-local read, not a new DB open) and
+  lets it win for `active_encoder`. General rule: the read side&#x27;s vector-space identity must
+  come from the SAME persisted source the write side uses, never from the in-memory default.
+- Symptom checklist: `pulse_goal` row present + `backend` = some encoder, but every
+  goal-lane value is None -&gt; compare that `backend` to what the read side&#x27;s settings view
+  resolves to; if they differ, that IS the bug (not a meter/threshold/empty-bank issue).
+- Read-only verification of the exact pane payload (no pane token, no mutation): from the
+  repo root, `import dashboard.plugin_api as pa; pa.set_db_path(&lt;live data.db&gt;);
+  shape = pa._pulse_shape()` — `set_db_path` is the test hook that redirects every route to a
+  file. Assert `shape[&#x27;lanes&#x27;][&#x27;goal&#x27;]` carries values; run it BEFORE the fix to confirm the
+  all-None symptom and AFTER to confirm the gate now passes.
+
+## Encoder tier switch → mixed-dim PULSE bank (write-path cosine crash + gate every cosine site)
+Sibling of the &quot;Encoder-space provenance gate&quot; above, but on the WRITE side: flipping
+`perception.encoder` between tiers (tier-0 = 256-dim sketch vs tier-1-onnx = 384-dim) leaves
+the persisted PULSE bank holding vectors from BOTH spaces — `pulse_prototypes`,
+`pulse_capsules`, and the rolling reference windows all outlive the switch.
+- READ side is already safe: the provenance gate above (`_vec_scores` / `_gated_bank`) drops
+  foreign-dim vectors, so a thin active space renders as weak/empty lane values, never a crash.
+- WRITE side is NOT gated and crashes: the gateway engine&#x27;s `_update_patterns_and_persist` →
+  `perception/patterns.py::score_turn` and `perception/reference.py::ood_drift_for` call
+  `resemblance.cosine` on every (current_vector, bank_vector) pair; a 384 current against a
+  stale 256 bank vector raises `ValueError: dimension mismatch: 384 vs 256` on EVERY turn, so
+  the good/friction banks stop persisting. A read-side probe (`_pulse_shape()` on the live DB)
+  shows the thin active space but does NOT surface this crash — the tell is a recurring
+  `ValueError: dimension mismatch` traceback under `score_turn` in
+  `profiles/plugin-studio/logs/gateway.log`.
+- Fix: gate by dimension at EVERY cosine site. In `score_turn`, skip any anchor whose dim !=
+  the current vector&#x27;s dim (None affinity — downstream already treats None as &quot;not scored&quot;); in
+  `ood_drift_for`, skip any window `ref_vec` whose dim != the input&#x27;s. Rule: a foreign-space
+  vector is &quot;not comparable,&quot; never an error — never let `cosine` raise across spaces.
+- Detect the mixed bank first: count vector dims per table — `collections.Counter` over the
+  unpacked length of every `pulse_prototypes` / `pulse_capsules` row (float32 struct-packed
+  BLOBs, `&lt;Nf`). A MIXED counter (both 256 and 384) confirms the switch; single-dim means
+  already consistent.
+- After the gate lands the active space refills as new turns flow; stale foreign-space vectors
+  are inert (auto-gated) — purging is optional cleanup, not required.
+- Load timing: `perception/` is the WRITE path → the fix takes effect on the next GATEWAY
+  restart; a pane-child respawn only reloads the READ path, so it does NOT pick this up.
+
+## v9 canonical common vector space (supersedes the dim-gate-only + provenance-gate rules above)
+The dim-gate rule above leaves the bank holding TWO spaces (256 + 384) and just auto-gates the foreign ones — safe but the data is split, so a tier switch still orphans half the bank. v9 makes 256 the SINGLE stable base space so Tier-1 (384-d ONNX) and the Tier-0 (256-d) fallback share ONE bank and the encoder toggles safely on/off:
+- `perception/canonical.py`: `CANONICAL_DIM = 256`, `canonical_space()` (the descriptor `/pulse` reads), `to_canonical(vec)` — 256-d input is identity (+L2 normalize), any other dim is folded by a DETERMINISTIC seeded sparse random projection (Johnson–Lindenstrauss; cosine preserved ~0.98) so the fold is stable + idempotent; `is_canonical()` = already 256.
+- Write boundary: `pulse/persistence.pack_vector` canonicalizes EVERY PULSE vector (prototypes, capsules, goal) before it lands in a BLOB — the DB holds one 256-d space regardless of which encoder produced the input (no mixed-dim bank at rest).
+- Gates are DIMENSION-ONLY, not provenance: `pulse/matrix.py` (`_vec_supports` / `_goal_gate`), `perception/patterns.score_turn`, and `perception/reference.ood_drift_for` SKIP a different-dim vector (never `cosine`-across-spaces → never `ValueError: dimension mismatch`). Now that everything is 256 at rest the dim gate is belt-and-braces, not the primary protection.
+- Read side: `/pulse` builds `vector_space` from `canonical.canonical_space()` (the 256-d base), NOT the active encoder — this SUPPRESSES the &#x27;read the PERSISTED `perception.encoder`&#x27; fix in the &#x27;Encoder-space provenance gate&#x27; section above: the goal lane is no longer dropped on an encoder mismatch; only a dim mismatch is skipped.
+- One-shot migration: `storage/migration.canonicalize_pulse_vectors()` (bumps `CURRENT_SCHEMA_VERSION` to 9) folds every legacy non-256 PULSE row into 256 on bootstrap — idempotent (all-canonical → 0 rewrites). Run it against the LIVE profile DB via `storage.migration.schema_bootstrap(conn)` (owns its txn).
+- Verify the fold: `Counter(dim)` over the unpacked BLOBs of `pulse_prototypes` / `pulse_capsules` / `pulse_goal` → a single-dim (256) counter after migration (a mixed 256/384 counter is the pre-migration symptom); then `pa.set_db_path(&lt;live data.db&gt;); pa._pulse_shape()` → goal/good/friction lanes carry values, not all-None.
+- Test pins: `tests/test_pulse_lanes.py` now pins the DIM-ONLY gate (all dim-compatible vectors score + support regardless of backend tag; a wrong-dim goal is still gated out); new `tests/test_canonical.py` (projection determinism + cosine preservation) + `test_v9_canonicalizes_pulse_vectors`.
+
+## Version-bump orphans hardcoded schema pins (generalize across the whole test tree)
+Any `CURRENT_SCHEMA_VERSION` bump orphans literal pins. Grep ALL forms before
+claiming the bump is done: `CURRENT_SCHEMA_VERSION ==`, `get_schema_version(...)
+==`, and `&quot;schema_version&quot;` value comparisons (e.g. a backend reset test pins
+the meta string). Update the literals in the SAME commit, then run the FULL
+pytest suite — targeted tests miss pins in unrelated backend files. A green
+subset is not evidence the version bump is clean.
+
+## PULSE stays a pure embedding/structural heuristic — no per-language word lists
+Do not extend the PULSE classifier with language-specific lexicon (no Russian/Cyrillic or any other-language word list, even to &#x27;help&#x27; classify short messages). The owner&#x27;s emotion signal comes from the LLM reasoning track, not keyword/lexicon expansion (owner: the system is a pure heuristic, no per-language words).
+
+## LIVE-lane visibility diagnostics (&quot;pipeline healthy but nothing animates&quot;)
+- Only the cap-4 LIVE cells animate: a tool ranked below the cap has its events held (current code: an unbounded in-memory FIFO, re-resolved by `rePromoteHeld` on a ranking shift). &quot;No bubbles at all&quot; is usually a RANKING outcome, not a delivery bug — prove it before touching the transport: query the profile DB&#x27;s `pulse_tools` + `pulse_capsules`, compute each tool&#x27;s recent vs cumulative share, and map the result onto the lane sort key. If the owner&#x27;s heaviest-used tools sit below cap 4, the cause is the model, not 502s or polling.
+- Momentum-inversion trap: the per-tool recent feed is hard-capped (32 capsules, enforced in BOTH the in-memory deque and the DB), so `recent_share` is uniform across active tools and `surge = recent_share − cum_share` PENALIZES high-cumulative tools — the owner&#x27;s main tools &quot;cool&quot; and sink below the cap. A flat &quot;recent&quot; column (every active tool reading the cap value) is the tell: the cap, not the activity, is the signal.
+- Latency-model trap: never diagnose &quot;bubbles are slow&quot; with the poll constants — they are idle safety-nets (with the activity cursor, an idle poll is a no-op); the real activity→bubble latency is the tick reducer window (~1.3 s) and the tick push is the primary path. Verify the fast path by checking the EMISSION side: `hermes_cli.plugin_events.broadcast_plugin_event` must be importable in the GATEWAY&#x27;s process tree (the plugin-host child never emits); a guarded import failure silently degrades to polling with no pane-visible error.
+- Owner-locked next model (spec `.hermes/plans/pulse-live-velocity-and-hold-model.md`; implement only on the owner&#x27;s explicit go, in the spec&#x27;s own order): (a) LIVE rank goes velocity-primary — per-tool `COUNT(tool_start)` over a rolling window off the persisted `events` table (`idx_events_tool`); an additive `event_rates=None` input keeps the legacy sort byte-identical. (b) The unbounded in-memory held FIFO is replaced by a per-tool cursor into `events` + FILO (newest-first) flush when the tool&#x27;s cell turns visible — the DB is the &quot;external toolkit&quot;. (c) Reducer window → ~850 ms and `PULSE_POLL_MS` (a 15 s vestige of the retired hourly-heat lane) → 5000. Contract surface: `/pulse` is PLANNED (additive Query params legal, no new route), C2 event pins untouched, zero DDL changes (C3-safe).
+
+## GOOD/FRICTION value model — channel-gated CALL-accumulation (supersedes the old similarity value)
+The owner&#x27;s standing question: &quot;we ran a big session with tons of calls — why did we only get a couple ready·weak?&quot; Read `pulse/matrix.py` before answering — do NOT assert lane values from memory; the value model CHANGED and the old &quot;value = similarity&quot; description below is superseded (kept only as history).
+- **value = `1 − exp(−n / PULSE_ACCUM_HALF_LIFE)` (half-life 8) — a CALL-ACCUMULATION, not a similarity.** `n` = the tool&#x27;s recent capsules whose `strongest_similarity` to its OWN labeled bank ≥ the lane threshold (good 0.6 / friction 0.4). 0-baseline + quality-gated (no labeled bank → 0.00); decays as the bounded capsule window rolls out (no clock). A big session with many calls that MATCH the tool&#x27;s labeled bank DOES raise the value (channel-gated: only similar calls count); a flood of dissimilar or unlabeled calls does not.
+- **The old single-prompt similarity is now the `similarity` sub-field** (evidence only). The pane&#x27;s dot meter + zero-gate use the accumulated `value`; confidence stays the bank&#x27;s `state`/`support`, so a provisional lane shows its real value, not 0.00. The owner&#x27;s earlier &quot;does the sample ratio degrade later calls&quot; worry is settled the other way: the value RISES with accumulating matching calls.
+- **State/level mapping (unchanged):** `empty` = no goal context; `learning` = context but 0 labeled evidence; `provisional` = 0 &lt; support &lt; min; `ready` = support ≥ min. Level is independent of state: `value &lt; threshold` → `weak`, `≥ threshold` → `strong` (friction 0.4 / good 0.6 / goal 0.8).
+- **Diagnose against the owner&#x27;s stated distribution, not a synthetic spread:** when the owner quotes real lane counts, mirror THAT in the offline fixture; when `/pulse` is unreachable, the realistic-shape offline fixture is the only honest proof — say the endpoint is down rather than guess.
+- **Mirror + pin in the same commit:** changing value semantics in `pulse/matrix.py` requires the dashboard `_pulse_shape` mirror + `tests/test_pulse_lanes.py`&#x27;s exact-key pin (adds `similarity`, value → 0.00) + the accumulation-curve test (0.31/0.53/0.78 for n=3/6/12).
+
+### P2 v0.1.20 — value ≠ confidence (supersedes the P2 balancer ceiling)
+The owner REJECTED the support-gated ceiling: capping value by the bank&#x27;s support read a high-activity thin bank as ~0 (0.98 × ⅓ = 0.33 → the owner&#x27;s &#x27;the total is 0&#x27;), conflating MEASUREMENT MAGNITUDE with MEASUREMENT QUALITY. Revert it — value and confidence are DECOUPLED:
+- **value = pure channel-gated CALL-accumulation, NO support multiplication.** Confidence stays the separate `support` field (count/required/ratio) that sets STATE (provisional/ready) but never scales the value; a few calls above the floor reach a valuable score even on a thin bank. Remove the `_accum_ceiling` helper + every `* ceiling` term (good, friction, objective_hint).
+- **The &#x27;objective never conflated&#x27; invariant SURVIVES unchanged:** friction display `value` = USER-labeled accumulation only (0.0 with no user labels). Objective friction = a separate CAPPED hint `objective_hint = min(obj_accumulation, PULSE_OBJ_HINT_CAP=0.30)` — always &lt; the 0.4 friction &#x27;strong&#x27; threshold, never summed, no confidence multiplication.
+- **Pane coupling:** the 0.00 friction VALUE still must NOT receive a whoop-up (`dominantLaneFor` gates on value &gt; 0); a 0.00 cell shows the EVIDENCE floor instead (`pulse-pane-presence.md` v0.1.20). Change the value model + the floor in the SAME commit.
+- **Mirror + pin:** removing the ceiling reverts the thin-bank accumulation-curve fixture to PURE accumulation (1-sample bank + 8 matching → 0.6321 &#x27;strong&#x27;, confidence 1/3 as a separate `support` field); the dedicated test is now `test_value_decoupled_from_confidence` (thin bank → full accumulation value, confidence separate; objective hint capped + separate; no user labels → value 0.0). The dashboard `_pulse_shape` mirror + `tests/test_pulse_lanes.py` exact-key pin move with it.
+
+### P2 balancer — support-gated ceiling + objective-never-conflated (REVERTED by v0.1.20; kept as history)
+The raw CALL-accumulation above SATURATES to &quot;strong&quot; from a THIN bank via recency VOLUME — a 1-sample good bank + 32 matching capsules → 0.98, and a thin objective-friction bank across ~17 tools → 0.98 for every busy tool. That reads &quot;too ahead.&quot; Fix, in `pulse/matrix.py` (NOT by fudging the lane threshold):
+- **Support-gated ceiling** `_accum_ceiling(count, required) = min(1.0, count/required)`. Lane `value = accumulation * ceiling`: good caps by the good bank&#x27;s gated support, friction caps by the USER-friction bank&#x27;s. A thin bank (1/3) caps at ⅓ → a 0.98 good lane → 0.33 (weak); a full bank (3/3) is uncapped. The value EARNs strong only as the bank fills to `required` — the ceiling scales with READINESS, so it degrades a thin bank without hiding real volume.
+- **Objective friction is NEVER conflated into the friction value** (the module-header invariant &quot;FRICTION-user and FRICTION-objective … never conflated&quot; — P2&#x27;s original line summed `user + obj`, violating it). The friction display `value` = USER-labeled accumulation only (support-gated; 0.0 with no user labels — the quality gate, not a cheat). Objective friction is a separate CAPPED HINT `objective_hint = min(obj_accumulation, PULSE_OBJ_HINT_CAP=0.30) * ceiling(obj_support)` — always &lt; the 0.4 friction &quot;strong&quot; threshold, never summed; exposed as `objective_hint`/`objective_hint_cap` sub-fields.
+- **The 0.00 value couples to the pane:** a 0.00 good/friction cell must NOT receive a whoop-up — `dominantLaneFor` gates semantic lanes on value &gt; 0 (see `pulse-lane-layout-flight.md` &quot;Bubble routing&quot;). Change the value model + the pane landing rule in the SAME commit.
+- **Mirror + pin:** adding `objective_hint`/`user_accumulation` sub-fields + the ceiling breaks the exact-key pin; the accumulation-curve fixtures need FULL banks (ceiling 3/3 = 1.0) to test pure accumulation, plus a dedicated thin-bank + objective-only balancer test (thin good 1/3 → value ×⅓; objective-only friction → value 0.0 + objective_hint ≤ 0.30).
+
+### (history) prior model — value as single-prompt similarity
+Superseded by the channel-gated accumulation above. Kept only so a future reader knows what the old &quot;couple ready·weak&quot; answer referred to: value was `cosine(goal_vector, labeled bank)` via `strongest_similarity`, and a flood of UNLABELED calls added nothing (only consistent goal-matching LABELED examples raised it); the support ratio set STATE (provisional/ready) and broke the friction user/objective tie. That is no longer how the value is computed.
+
+## Telemetry DB forensics (pulse `data.db` + profile `state.db`)
+Owner question class: &quot;how did the pipeline actually handle my last N user messages?&quot; — answer from data, not memory:
+- **Never `SELECT *` from the pulse `meta` table:** `meta.reference_state` is a 200KB+ derived-state blob (L2 vectors + live counts) that floods any output; query explicit keys only.
+- **Pulse `events.user_message` is ALWAYS NULL** (privacy cutover; only `user_chars` persists). Recover what the user actually said from the profile&#x27;s `state.db` `messages` table (`role=&#x27;user&#x27;`). Two traps: (1) compaction PRUNES pre-compaction rows — &quot;last 50&quot; may recover far fewer; (2) one conversation spans MULTIPLE `session_id`s across desktop-app restarts — union the candidate ids ordered by timestamp.
+- **Replay is deterministic:** `pulse/feedback.py::detect_feedback` is a pure text→label function — re-run it over the recovered texts to reconstruct exactly what the live pipeline WOULD have labeled, then diff against `pulse_prototypes` (banks actually persisted; labels applied while the metrics worker was down can be missing from the DB even though the decision ran in-process). Per-message verdicts: gate-skipped (&gt;MAX_WORDS), no-phrase-match, labeled.
+- **MSYS heredoc trap for these probes:** analysis scripts with nested quotes / f-string escapes break inside `python - &lt;&lt;&#x27;EOF&#x27;` in the MSYS terminal — write the probe to a scratch file and run that instead.
+</code></pre></details>
+<h2>4. All installed skills (92)</h2>
+<table><thead><tr><th>name</th><th>category</th><th>description</th><th>mtime</th></tr></thead>
+<tbody><tr class="filterable" data-text="agnes-video-keyframes-workflow agnes-video-keyframes-workflow agnes video v2.5 generation workflow — correct api params, prompt patterns, known limitations, observed behaviors. covers both v2.0 (legacy) and v2.5 (current) models."><td>agnes-video-keyframes-workflow</td><td>agnes-video-keyframes-workflow</td><td>Agnes Video V2.5 generation workflow — correct API params, prompt patterns, known limitations, observed behaviors. Covers both V2.0 (legacy) and V2.5 (current) models.</td><td class="mono small">2026-09-05 02:21</td></tr>
+<tr class="filterable" data-text="architecture-visualization architecture-visualization use when generating html/svg architecture maps."><td>architecture-visualization</td><td>architecture-visualization</td><td>Use when generating HTML/SVG architecture maps.</td><td class="mono small">2026-07-27 01:54</td></tr>
+<tr class="filterable" data-text="ascii-art ascii-art ascii art: pyfiglet, cowsay, boxes, image-to-ascii."><td>ascii-art</td><td>ascii-art</td><td>ASCII art: pyfiglet, cowsay, boxes, image-to-ascii.</td><td class="mono small">2026-08-15 23:41</td></tr>
+<tr class="filterable" data-text="audiocraft-audio-generation audiocraft audiocraft: musicgen text-to-music, audiogen text-to-sound."><td>audiocraft-audio-generation</td><td>audiocraft</td><td>AudioCraft: MusicGen text-to-music, AudioGen text-to-sound.</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="baoyu-article-illustrator baoyu-article-illustrator article illustrations: type × style × palette consistency."><td>baoyu-article-illustrator</td><td>baoyu-article-illustrator</td><td>Article illustrations: type × style × palette consistency.</td><td class="mono small">2026-05-20 19:29</td></tr>
+<tr class="filterable" data-text="baoyu-comic baoyu-comic knowledge comics (知识漫画): educational, biography, tutorial."><td>baoyu-comic</td><td>baoyu-comic</td><td>Knowledge comics (知识漫画): educational, biography, tutorial.</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="blogwatcher blogwatcher monitor blogs and rss/atom feeds via blogwatcher-cli tool."><td>blogwatcher</td><td>blogwatcher</td><td>Monitor blogs and RSS/Atom feeds via blogwatcher-cli tool.</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="box box box manages cloud files, sharing, search, and metadata."><td>box</td><td>box</td><td>Box manages cloud files, sharing, search, and metadata.</td><td class="mono small">2026-08-15 23:41</td></tr>
+<tr class="filterable" data-text="browser-visual-verification browser-visual-verification use when proving ui/css state via browser screenshots."><td>browser-visual-verification</td><td>browser-visual-verification</td><td>Use when proving UI/CSS state via browser screenshots.</td><td class="mono small">2026-11-17 13:38</td></tr>
+<tr class="filterable" data-text="chakra-usage chakra-usage use for callers, symbols, diffs, structure (chakra mcp)."><td>chakra-usage</td><td>chakra-usage</td><td>Use for callers, symbols, diffs, structure (chakra MCP).</td><td class="mono small">2026-09-20 15:43</td></tr>
+<tr class="filterable" data-text="comfyui comfyui generate images, video, and audio via diffusion workflows."><td>comfyui</td><td>comfyui</td><td>Generate images, video, and audio via diffusion workflows.</td><td class="mono small">2026-08-15 23:41</td></tr>
+<tr class="filterable" data-text="concurrency-test-debugging concurrency-test-debugging use when a python threading or flush test flakes under load."><td>concurrency-test-debugging</td><td>concurrency-test-debugging</td><td>Use when a Python threading or flush test flakes under load.</td><td class="mono small">2026-11-14 01:52</td></tr>
+<tr class="filterable" data-text="ideation creative-ideation generate project ideas via creative constraints."><td>ideation</td><td>creative-ideation</td><td>Generate project ideas via creative constraints.</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="css-dither-masking css-dither-masking use when applying css dither/mask treatments to images."><td>css-dither-masking</td><td>css-dither-masking</td><td>Use when applying CSS dither/mask treatments to images.</td><td class="mono small">2026-11-10 15:14</td></tr>
+<tr class="filterable" data-text="debugging-hermes-tui-commands debugging-hermes-tui-commands debug hermes tui slash commands: python, gateway, ink ui."><td>debugging-hermes-tui-commands</td><td>debugging-hermes-tui-commands</td><td>Debug Hermes TUI slash commands: Python, gateway, Ink UI.</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="delegation-best-practices delegation-best-practices rules for delegating work to subagents — file size limits, collision prevention, and port audit traps."><td>delegation-best-practices</td><td>delegation-best-practices</td><td>Rules for delegating work to subagents — file size limits, collision prevention, and port audit traps.</td><td class="mono small">2026-11-11 07:58</td></tr>
+<tr class="filterable" data-text="dspy dspy dspy: declarative lm programs, auto-optimize prompts, rag."><td>dspy</td><td>dspy</td><td>DSPy: declarative LM programs, auto-optimize prompts, RAG.</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="evaluating-llms-harness evaluating-llms-harness lm-eval-harness: benchmark llms (mmlu, gsm8k, etc.)."><td>evaluating-llms-harness</td><td>evaluating-llms-harness</td><td>lm-eval-harness: benchmark LLMs (MMLU, GSM8K, etc.).</td><td class="mono small">2026-07-25 17:20</td></tr>
+<tr class="filterable" data-text="excalidraw excalidraw hand-drawn excalidraw json diagrams (arch, flow, seq)."><td>excalidraw</td><td>excalidraw</td><td>Hand-drawn Excalidraw JSON diagrams (arch, flow, seq).</td><td class="mono small">2026-07-25 17:20</td></tr>
+<tr class="filterable" data-text="football-data-api football-data-api use when integrating with football-data.org api (phase b of slice 2+). covers authentication, request/response headers, endpoints, rate limiting, and enum mappings. read this before writing any code that calls football-data.org."><td>football-data-api</td><td>football-data-api</td><td>Use when integrating with football-data.org API (Phase B of Slice 2+). Covers authentication, request/response headers, endpoints, rate limiting, and enum mappings. Read this BEFORE writing any code that calls football-data.org.</td><td class="mono small">2026-05-28 23:19</td></tr>
+<tr class="filterable" data-text="github-issue-to-pr github-issue-to-pr carry a github issue to a verified pr with honest ci state."><td>github-issue-to-pr</td><td>github-issue-to-pr</td><td>Carry a GitHub issue to a verified PR with honest CI state.</td><td class="mono small">2026-08-15 23:41</td></tr>
+<tr class="filterable" data-text="github-workflow github-workflow &gt;"><td>github-workflow</td><td>github-workflow</td><td>&gt;</td><td class="mono small">2026-11-17 04:43</td></tr>
+<tr class="filterable" data-text="godmode godmode jailbreak llms: parseltongue, godmode, ultraplinian."><td>godmode</td><td>godmode</td><td>Jailbreak LLMs: Parseltongue, GODMODE, ULTRAPLINIAN.</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="heartmula heartmula heartmula: suno-like song generation from lyrics + tags."><td>heartmula</td><td>heartmula</td><td>HeartMuLa: Suno-like song generation from lyrics + tags.</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="hermes-agent hermes-agent configure, extend, or contribute to hermes agent."><td>hermes-agent</td><td>hermes-agent</td><td>Configure, extend, or contribute to Hermes Agent.</td><td class="mono small">2026-11-14 21:58</td></tr>
+<tr class="filterable" data-text="hermes-agent-plugins hermes-agent-plugins build, test, and publish hermes agent plugins."><td>hermes-agent-plugins</td><td>hermes-agent-plugins</td><td>Build, test, and publish Hermes agent plugins.</td><td class="mono small">2026-11-17 03:46</td></tr>
+<tr class="filterable" data-text="hermes-desktop-plugins hermes-desktop-plugins use when building or debugging hermes desktop plugin panes."><td>hermes-desktop-plugins</td><td>hermes-desktop-plugins</td><td>Use when building or debugging Hermes desktop plugin panes.</td><td class="mono small">2026-11-17 05:15</td></tr>
+<tr class="filterable" data-text="hermes-s6-container-supervision hermes-s6-container-supervision modify, debug, or extend the s6-overlay supervision tree inside the hermes agent docker image — adding new services, debugging profile gateways, understanding the architecture b main-program pattern."><td>hermes-s6-container-supervision</td><td>hermes-s6-container-supervision</td><td>Modify, debug, or extend the s6-overlay supervision tree inside the Hermes Agent Docker image — adding new services, debugging profile gateways, understanding the Architecture B main-program pattern.</td><td class="mono small">2026-05-27 13:48</td></tr>
+<tr class="filterable" data-text="hermes-themes hermes-themes author a hermes color theme that skins every surface."><td>hermes-themes</td><td>hermes-themes</td><td>Author a Hermes color theme that skins every surface.</td><td class="mono small">2026-11-08 04:06</td></tr>
+<tr class="filterable" data-text="hex-grid-implementation hex-grid-implementation hex grid impl: backend + frontend sdui w/ organic surface shaders"><td>hex-grid-implementation</td><td>hex-grid-implementation</td><td>Hex grid impl: backend + frontend SDUI w/ organic surface shaders</td><td class="mono small">2026-09-28 10:55</td></tr>
+<tr class="filterable" data-text="huggingface-hub huggingface-hub huggingface hf cli: search/download/upload models, datasets."><td>huggingface-hub</td><td>huggingface-hub</td><td>HuggingFace hf CLI: search/download/upload models, datasets.</td><td class="mono small">2026-07-25 17:20</td></tr>
+<tr class="filterable" data-text="image-chroma-keying image-chroma-keying key solid-bg images into clean transparent icons/assets."><td>image-chroma-keying</td><td>image-chroma-keying</td><td>Key solid-bg images into clean transparent icons/assets.</td><td class="mono small">2026-11-11 21:29</td></tr>
+<tr class="filterable" data-text="indexnow indexnow indexnow search engine indexing integration — setup, verification, submission pipeline, and troubleshooting. covers bing, google, and yandex via the indexnow protocol."><td>indexnow</td><td>indexnow</td><td>IndexNow search engine indexing integration — setup, verification, submission pipeline, and troubleshooting. Covers Bing, Google, and Yandex via the IndexNow protocol.</td><td class="mono small">2026-06-11 00:38</td></tr>
+<tr class="filterable" data-text="ironmate-build-stability ironmate-build-stability ironmate build stability patterns — atomic patches, verify-first workflow, and failure capture. prevents cascade errors during architecture refactors."><td>ironmate-build-stability</td><td>ironmate-build-stability</td><td>IronMate build stability patterns — atomic patches, verify-first workflow, and failure capture. Prevents cascade errors during architecture refactors.</td><td class="mono small">2026-07-22 16:40</td></tr>
+<tr class="filterable" data-text="ironmate-build-verification ironmate-build-verification build, verify, and debug ironmate frontend."><td>ironmate-build-verification</td><td>ironmate-build-verification</td><td>Build, verify, and debug IronMate frontend.</td><td class="mono small">2026-09-30 15:35</td></tr>
+<tr class="filterable" data-text="ironmate-component-pipeline ironmate-component-pipeline add sdui components to ironmate via manifest/renderer/html."><td>ironmate-component-pipeline</td><td>ironmate-component-pipeline</td><td>Add SDUI components to IronMate via manifest/renderer/HTML.</td><td class="mono small">2026-08-04 00:42</td></tr>
+<tr class="filterable" data-text="ironmate-dev-workflow ironmate-dev-workflow ironmate project development workflow — build, run, commit, test patterns for the ktor+vite monorepo. includes visual testing setup via playwright and backend runtime troubleshooting (see ironmate-build-runtime for detailed gradle/ktor classpath issues)."><td>ironmate-dev-workflow</td><td>ironmate-dev-workflow</td><td>IronMate project development workflow — build, run, commit, test patterns for the Ktor+Vite monorepo. Includes visual testing setup via Playwright and backend runtime troubleshooting (see ironmate-build-runtime for detailed Gradle/Ktor classpath issues).</td><td class="mono small">2026-07-30 07:55</td></tr>
+<tr class="filterable" data-text="ironmate-di-architecture ironmate-di-architecture ironmate di architecture reference for koin patterns."><td>ironmate-di-architecture</td><td>ironmate-di-architecture</td><td>IronMate DI architecture reference for Koin patterns.</td><td class="mono small">2026-07-29 04:34</td></tr>
+<tr class="filterable" data-text="ironmate-feature-audit ironmate-feature-audit audit ironmate app features against existing design coverage. maps user interactions, data flows, visual metaphors to design artifacts and identifies ui gaps."><td>ironmate-feature-audit</td><td>ironmate-feature-audit</td><td>Audit IronMate app features against existing design coverage. Maps user interactions, data flows, visual metaphors to design artifacts and identifies UI gaps.</td><td class="mono small">2026-07-19 21:08</td></tr>
+<tr class="filterable" data-text="ironmate-frontend-debugging ironmate-frontend-debugging debug blank pages and router issues in ironmate spa. covers structural nesting, typescript pitfalls, design reference comparison, atmosphere overlay z-index, and game card rendering issues."><td>ironmate-frontend-debugging</td><td>ironmate-frontend-debugging</td><td>Debug blank pages and router issues in IronMate SPA. Covers structural nesting, TypeScript pitfalls, design reference comparison, atmosphere overlay z-index, and game card rendering issues.</td><td class="mono small">2026-09-27 07:06</td></tr>
+<tr class="filterable" data-text="ironmate-ia-audit ironmate-ia-audit audit and maintain ironmate&#x27;s information architecture document against existing design artifacts — verify completeness, detect gaps, and produce consolidated ia deliverables."><td>ironmate-ia-audit</td><td>ironmate-ia-audit</td><td>Audit and maintain IronMate&#x27;s information architecture document against existing design artifacts — verify completeness, detect gaps, and produce consolidated IA deliverables.</td><td class="mono small">2026-07-19 21:47</td></tr>
+<tr class="filterable" data-text="ironmate-ia-design-guide ironmate-ia-design-guide ironmate information architecture, navigation flow, screen hierarchy, state handling, and design sketch guidance for visual design work."><td>ironmate-ia-design-guide</td><td>ironmate-ia-design-guide</td><td>IronMate information architecture, navigation flow, screen hierarchy, state handling, and design sketch guidance for visual design work.</td><td class="mono small">2026-07-19 22:51</td></tr>
+<tr class="filterable" data-text="ironmate-plan-audit ironmate-plan-audit audit ironmate plan/codebase; flag complete/near/miss gaps."><td>ironmate-plan-audit</td><td>ironmate-plan-audit</td><td>Audit IronMate plan/codebase; flag Complete/Near/Miss gaps.</td><td class="mono small">2026-07-28 17:17</td></tr>
+<tr class="filterable" data-text="ironmate-project-state ironmate-project-state check for ironmate api/web dirs before start."><td>ironmate-project-state</td><td>ironmate-project-state</td><td>Check for IronMate api/web dirs before start.</td><td class="mono small">2026-07-29 05:38</td></tr>
+<tr class="filterable" data-text="ironmate-prompt-stages ironmate-prompt-stages multi-stage prompt processing for ironmate — submit/advancegame/finalizesession pattern with prompt_confirms table."><td>ironmate-prompt-stages</td><td>ironmate-prompt-stages</td><td>Multi-stage prompt processing for IronMate — submit/advanceGame/finalizeSession pattern with prompt_confirms table.</td><td class="mono small">2026-07-22 17:38</td></tr>
+<tr class="filterable" data-text="ironmate-sdui-coverage-validator ironmate-sdui-coverage-validator audit sdui coverage vs raw html across ironmate pages."><td>ironmate-sdui-coverage-validator</td><td>ironmate-sdui-coverage-validator</td><td>Audit SDUI coverage vs raw HTML across IronMate pages.</td><td class="mono small">2026-08-04 11:33</td></tr>
+<tr class="filterable" data-text="its-in-your-head-maintenance its-in-your-head-maintenance maintain its-in-your-head: lanes, flakes, live checks."><td>its-in-your-head-maintenance</td><td>its-in-your-head-maintenance</td><td>Maintain its-in-your-head: lanes, flakes, live checks.</td><td class="mono small">2026-11-17 18:56</td></tr>
+<tr class="filterable" data-text="jupyter-live-kernel jupyter-live-kernel iterative python via live jupyter kernel (hamelnb)."><td>jupyter-live-kernel</td><td>jupyter-live-kernel</td><td>Iterative Python via live Jupyter kernel (hamelnb).</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="kanban kanban &gt;"><td>kanban</td><td>kanban</td><td>&gt;</td><td class="mono small">2026-10-07 14:05</td></tr>
+<tr class="filterable" data-text="kanban-codex-lane kanban-codex-lane use when a hermes kanban worker wants to run codex cli as an isolated implementation lane while hermes keeps ownership of task lifecycle, reconciliation, testing, and handoff."><td>kanban-codex-lane</td><td>kanban-codex-lane</td><td>Use when a Hermes Kanban worker wants to run Codex CLI as an isolated implementation lane while Hermes keeps ownership of task lifecycle, reconciliation, testing, and handoff.</td><td class="mono small">2026-05-20 19:29</td></tr>
+<tr class="filterable" data-text="ktor-patterns ktor-patterns use when building or modifying the wc-prognoze ktor backend. covers project structure, graphql schema, resolvers, error handling, di, testing patterns, and postgresql jdbc compatibility."><td>ktor-patterns</td><td>ktor-patterns</td><td>Use when building or modifying the wc-prognoze Ktor backend. Covers project structure, GraphQL schema, resolvers, error handling, DI, testing patterns, and PostgreSQL JDBC compatibility.</td><td class="mono small">2026-06-11 02:13</td></tr>
+<tr class="filterable" data-text="linear linear linear: manage issues, projects, teams via graphql + curl."><td>linear</td><td>linear</td><td>Linear: manage issues, projects, teams via GraphQL + curl.</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="llama-cpp llama-cpp llama.cpp local gguf inference + hf hub model discovery."><td>llama-cpp</td><td>llama-cpp</td><td>llama.cpp local GGUF inference + HF Hub model discovery.</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="merge-reconciler merge-reconciler neutral third-party resolution of agent merge conflicts."><td>merge-reconciler</td><td>merge-reconciler</td><td>Neutral third-party resolution of agent merge conflicts.</td><td class="mono small">2026-08-15 23:41</td></tr>
+<tr class="filterable" data-text="microsoft-office microsoft-office create, read, and edit word, powerpoint, and excel files."><td>microsoft-office</td><td>microsoft-office</td><td>Create, read, and edit Word, PowerPoint, and Excel files.</td><td class="mono small">2026-11-06 19:37</td></tr>
+<tr class="filterable" data-text="minecraft-modpack-server minecraft-modpack-server host modded minecraft servers (curseforge, modrinth)."><td>minecraft-modpack-server</td><td>minecraft-modpack-server</td><td>Host modded Minecraft servers (CurseForge, Modrinth).</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="nano-pdf nano-pdf edit text in existing pdfs via natural-language prompts."><td>nano-pdf</td><td>nano-pdf</td><td>Edit text in existing PDFs via natural-language prompts.</td><td class="mono small">2026-07-25 17:20</td></tr>
+<tr class="filterable" data-text="native-mcp native-mcp mcp client: connect servers, register tools (stdio/http)."><td>native-mcp</td><td>native-mcp</td><td>MCP client: connect servers, register tools (stdio/HTTP).</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="obliteratus obliteratus obliteratus: abliterate llm refusals (diff-in-means)."><td>obliteratus</td><td>obliteratus</td><td>OBLITERATUS: abliterate LLM refusals (diff-in-means).</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="ocr-and-documents ocr-and-documents extract text from pdfs/scans (pymupdf, marker-pdf)."><td>ocr-and-documents</td><td>ocr-and-documents</td><td>Extract text from PDFs/scans (pymupdf, marker-pdf).</td><td class="mono small">2026-06-26 08:34</td></tr>
+<tr class="filterable" data-text="petdex petdex install and select animated petdex mascots for hermes."><td>petdex</td><td>petdex</td><td>Install and select animated petdex mascots for Hermes.</td><td class="mono small">2026-06-24 06:51</td></tr>
+<tr class="filterable" data-text="pixel-art pixel-art pixel art w/ era palettes (nes, game boy, pico-8)."><td>pixel-art</td><td>pixel-art</td><td>Pixel art w/ era palettes (NES, Game Boy, PICO-8).</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="plan plan plan mode: write markdown plan to .hermes/plans/, no exec."><td>plan</td><td>plan</td><td>Plan mode: write markdown plan to .hermes/plans/, no exec.</td><td class="mono small">2026-06-26 08:07</td></tr>
+<tr class="filterable" data-text="pokemon-player pokemon-player play pokemon via headless emulator + ram reads."><td>pokemon-player</td><td>pokemon-player</td><td>Play Pokemon via headless emulator + RAM reads.</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="polymarket polymarket query polymarket: markets, prices, orderbooks, history."><td>polymarket</td><td>polymarket</td><td>Query Polymarket: markets, prices, orderbooks, history.</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="pretext pretext build creative browser demos with dom-free text layout."><td>pretext</td><td>pretext</td><td>Build creative browser demos with DOM-free text layout.</td><td class="mono small">2026-08-15 23:41</td></tr>
+<tr class="filterable" data-text="process-tree-leak-guard process-tree-leak-guard process-tree leak guard for python subprocesses"><td>process-tree-leak-guard</td><td>process-tree-leak-guard</td><td>Process-tree leak guard for Python subprocesses</td><td class="mono small">2026-11-17 04:51</td></tr>
+<tr class="filterable" data-text="railway-deploy railway-deploy deploy a monorepo to railway platform with multiple services (api, worker, frontend) and postgresql. covers service-specific dockerfile config (no railway.toml), frontend nginx setup with port env var and runtime api_url injection, .dockerignore for build performance, graphql-kotlin dto package scanning, and common deployment pitfalls. (absorbed: wc-prognoze-multirepo, ktor-postgres-typesafety)"><td>railway-deploy</td><td>railway-deploy</td><td>Deploy a monorepo to Railway platform with multiple services (api, worker, frontend) and PostgreSQL. Covers service-specific Dockerfile config (no railway.toml), frontend nginx setup with PORT env var and runtime API_URL injection, .dockerignore for build performance, graphql-kotlin DTO package scanning, and common deployment pitfalls. (Absorbed: wc-prognoze-multirepo, ktor-postgres-typesafety)</td><td class="mono small">2026-06-11 02:38</td></tr>
+<tr class="filterable" data-text="research-paper-writing research-paper-writing write ml papers for neurips/icml/iclr: design→submit."><td>research-paper-writing</td><td>research-paper-writing</td><td>Write ML papers for NeurIPS/ICML/ICLR: design→submit.</td><td class="mono small">2026-08-15 23:41</td></tr>
+<tr class="filterable" data-text="segment-anything-model segment-anything sam: zero-shot image segmentation via points, boxes, masks."><td>segment-anything-model</td><td>segment-anything</td><td>SAM: zero-shot image segmentation via points, boxes, masks.</td><td class="mono small">2026-06-09 02:54</td></tr>
+<tr class="filterable" data-text="serving-llms-vllm serving-llms-vllm vllm: high-throughput llm serving, openai api, quantization."><td>serving-llms-vllm</td><td>serving-llms-vllm</td><td>vLLM: high-throughput LLM serving, OpenAI API, quantization.</td><td class="mono small">2026-07-25 17:20</td></tr>
+<tr class="filterable" data-text="session-librarian session-librarian organize sessions by prompt: find, rename, archive, prune."><td>session-librarian</td><td>session-librarian</td><td>Organize sessions by prompt: find, rename, archive, prune.</td><td class="mono small">2026-08-15 23:41</td></tr>
+<tr class="filterable" data-text="simple-test-skill simple-test-skill-3 test skill for frontmatter validation"><td>simple-test-skill</td><td>simple-test-skill-3</td><td>Test skill for frontmatter validation</td><td class="mono small">2026-07-29 08:03</td></tr>
+<tr class="filterable" data-text="spotify spotify spotify: play, search, queue, manage playlists and devices."><td>spotify</td><td>spotify</td><td>Spotify: play, search, queue, manage playlists and devices.</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="staged-verification-protocol staged-verification-protocol use for fail-fast gates with evidence and red tracking."><td>staged-verification-protocol</td><td>staged-verification-protocol</td><td>Use for fail-fast gates with evidence and red tracking.</td><td class="mono small">2026-11-06 23:06</td></tr>
+<tr class="filterable" data-text="subagent-driven-development subagent-driven-development execute plans via delegate_task subagents (2-stage review)."><td>subagent-driven-development</td><td>subagent-driven-development</td><td>Execute plans via delegate_task subagents (2-stage review).</td><td class="mono small">2026-11-07 23:08</td></tr>
+<tr class="filterable" data-text="sysdoc-rag-maintenance sysdoc-rag-maintenance maintain sysdoc rag index — translate russian docs, fix broken references, rebuild index with nomic embeddings."><td>sysdoc-rag-maintenance</td><td>sysdoc-rag-maintenance</td><td>Maintain sysdoc RAG index — translate Russian docs, fix broken references, rebuild index with nomic embeddings.</td><td class="mono small">2026-07-20 03:14</td></tr>
+<tr class="filterable" data-text="test-fix test-fix-123 test"><td>test-fix</td><td>test-fix-123</td><td>test</td><td class="mono small">2026-07-24 22:30</td></tr>
+<tr class="filterable" data-text="touchdesigner-mcp touchdesigner-mcp control touchdesigner via twozero mcp."><td>touchdesigner-mcp</td><td>touchdesigner-mcp</td><td>Control TouchDesigner via twozero MCP.</td><td class="mono small">2026-07-25 17:20</td></tr>
+<tr class="filterable" data-text="tui-widgets tui-widgets author live widget apps for the hermes tui dock."><td>tui-widgets</td><td>tui-widgets</td><td>Author live widget apps for the Hermes TUI dock.</td><td class="mono small">2026-07-23 01:22</td></tr>
+<tr class="filterable" data-text="unity-mcp-critical-rules unity-mcp-critical-rules critical rules for unity mcp operations. self-contained — no external references. loads automatically with unity-mcp-pipeline. contains domain reload traps, beta version warnings, retry logic, and operational constraints that must be followed in every session including cron/subagent."><td>unity-mcp-critical-rules</td><td>unity-mcp-critical-rules</td><td>CRITICAL rules for Unity MCP operations. Self-contained — no external references. Loads automatically with unity-mcp-pipeline. Contains domain reload traps, beta version warnings, retry logic, and operational constraints that MUST be followed in every session including cron/subagent.</td><td class="mono small">2026-07-15 00:54</td></tr>
+<tr class="filterable" data-text="unity-ui-anatomy unity-ui-anatomy accelerated container-based ui development framework for unity. enforces container hierarchies (root/visual/interactor) with strict naming conventions to reduce cognitive load."><td>unity-ui-anatomy</td><td>unity-ui-anatomy</td><td>Accelerated container-based UI development framework for Unity. Enforces container hierarchies (Root/Visual/Interactor) with strict naming conventions to reduce cognitive load.</td><td class="mono small">2026-06-30 17:00</td></tr>
+<tr class="filterable" data-text="user-facing-docs user-facing-docs use when rewriting wiki pages; source claims from repo docs."><td>user-facing-docs</td><td>user-facing-docs</td><td>Use when rewriting wiki pages; source claims from repo docs.</td><td class="mono small">2026-11-17 07:16</td></tr>
+<tr class="filterable" data-text="vite-deployment vite-deployment &gt;"><td>vite-deployment</td><td>vite-deployment</td><td>&gt;</td><td class="mono small">2026-07-17 14:40</td></tr>
+<tr class="filterable" data-text="wc-prognoze-betting-analysis wc-prognoze-betting-analysis wc prognoze betting analytics: strategy simulation (monte carlo) and player-to-strategy matching. covers the 8+ betting strategies, scoring engine verification, tournament composition, similarity matching, and balanced strategy design."><td>wc-prognoze-betting-analysis</td><td>wc-prognoze-betting-analysis</td><td>WC Prognoze betting analytics: strategy simulation (Monte Carlo) and player-to-strategy matching. Covers the 8+ betting strategies, scoring engine verification, tournament composition, similarity matching, and balanced strategy design.</td><td class="mono small">2026-05-24 15:40</td></tr>
+<tr class="filterable" data-text="wc-prognoze-cache wc-prognoze-cache use when working with the redis read cache layer. covers materialized views, background aggregation jobs, cache invalidation, and the fast-access dashboard pattern. see references/cache-invalidation.md for complete invalidation strategies."><td>wc-prognoze-cache</td><td>wc-prognoze-cache</td><td>Use when working with the Redis read cache layer. Covers materialized views, background aggregation jobs, cache invalidation, and the fast-access dashboard pattern. See references/cache-invalidation.md for complete invalidation strategies.</td><td class="mono small">2026-06-05 23:06</td></tr>
+<tr class="filterable" data-text="wc-prognoze-domain wc-prognoze-domain use when designing or modifying the wc-prognoze domain model. covers igaming entities: games, bets, odds, payouts, wallets, sessions, leaderboards, donations."><td>wc-prognoze-domain</td><td>wc-prognoze-domain</td><td>Use when designing or modifying the wc-prognoze domain model. Covers iGaming entities: games, bets, odds, payouts, wallets, sessions, leaderboards, donations.</td><td class="mono small">2026-06-11 03:44</td></tr>
+<tr class="filterable" data-text="webhook-subscriptions webhook-subscriptions webhook subscriptions: event-driven agent runs."><td>webhook-subscriptions</td><td>webhook-subscriptions</td><td>Webhook subscriptions: event-driven agent runs.</td><td class="mono small">2026-05-17 06:05</td></tr>
+<tr class="filterable" data-text="weights-and-biases weights-and-biases w&amp;b: log ml experiments, sweeps, model registry, dashboards."><td>weights-and-biases</td><td>weights-and-biases</td><td>W&amp;B: log ML experiments, sweeps, model registry, dashboards.</td><td class="mono small">2026-07-25 17:20</td></tr>
+<tr class="filterable" data-text="windows-msys-terminal windows-msys-terminal diagnose windows msys traps and c-drive space drops."><td>windows-msys-terminal</td><td>windows-msys-terminal</td><td>Diagnose Windows MSYS traps and C-drive space drops.</td><td class="mono small">2026-11-14 10:01</td></tr>
+<tr class="filterable" data-text="writing-plans writing-plans write implementation plans: bite-sized tasks, paths, code."><td>writing-plans</td><td>writing-plans</td><td>Write implementation plans: bite-sized tasks, paths, code.</td><td class="mono small">2026-11-17 07:55</td></tr>
+<tr class="filterable" data-text="yuanbao yuanbao yuanbao (元宝) groups: @mention users, query info/members."><td>yuanbao</td><td>yuanbao</td><td>Yuanbao (元宝) groups: @mention users, query info/members.</td><td class="mono small">2026-06-09 02:54</td></tr></tbody></table>
+<script>
+const q = document.getElementById('q');
+q.addEventListener('input', () => {
+  const v = q.value.trim().toLowerCase();
+  document.querySelectorAll('.filterable').forEach(el => {
+    el.style.display = (!v || el.dataset.text.includes(v)) ? '' : 'none';
+  });
+});
+</script></body></html>

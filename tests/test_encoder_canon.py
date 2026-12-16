@@ -58,6 +58,66 @@ def test_provider_db_wins_over_ctx(_tmp_db):
     assert provider() == {"perception.encoder": "tier-1-onnx"}
 
 
+def test_provider_fault_retains_last_good(_tmp_db, monkeypatch, caplog):
+    """2026-12-16 silent-flip fault class: a transient DB lock during an
+    encode burst made the provider's DB read raise; the old code
+    swallowed to {} and the engine STUCK on the Tier-0 floor backend
+    for the rest of the process life — no log line, friction lane
+    dead. Now: an I/O fault retains the last successfully-resolved
+    canon (sticky-healthy) and logs the fault (bounded)."""
+    _save_settings({"perception.encoder": "tier-1-onnx"})
+    mod = _plugin_module()
+    ctx = _Ctx({})  # ctx fallback would be {} — must NOT be consulted
+    provider = mod._live_encoder_provider(ctx, ttl=0.0)
+    assert provider() == {"perception.encoder": "tier-1-onnx"}
+
+    import storage.userstore as userstore
+
+    def _locked(conn):
+        raise RuntimeError("disk lock")
+
+    monkeypatch.setattr(userstore, "load", _locked)
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="iyyh_plugin_canon"):
+        assert provider() == {"perception.encoder": "tier-1-onnx"}
+    assert any("encoder DB read failed" in r.message for r in caplog.records)
+    # The retained value is still the LAST GOOD one, not the ctx mirror.
+    assert provider() == {"perception.encoder": "tier-1-onnx"}
+
+
+def test_provider_fault_without_last_good_falls_to_ctx(_tmp_db, monkeypatch):
+    """Fault before any successful read: the legacy ctx mirror is the
+    fallback (unchanged chain), never a silent Tier-0 stick."""
+    mod = _plugin_module()
+    provider = mod._live_encoder_provider(
+        _Ctx({"perception.encoder": "tier-1-onnx"}), ttl=0.0)
+
+    import storage.userstore as userstore
+
+    monkeypatch.setattr(userstore, "load",
+                       lambda conn: (_ for _ in ()).throw(
+                           RuntimeError("disk lock")))
+    assert provider() == {"perception.encoder": "tier-1-onnx"}
+
+
+def test_provider_canon_transition_is_logged(_tmp_db, monkeypatch, caplog):
+    """A real canon change (DB value flipped) logs exactly one
+    transition line — bounded, no per-read noise."""
+    _save_settings({"perception.encoder": "tier-1-onnx"})
+    mod = _plugin_module()
+    provider = mod._live_encoder_provider(_Ctx({}), ttl=0.0)
+    assert provider() == {"perception.encoder": "tier-1-onnx"}
+    caplog.clear()  # the None -> tier-1-onnx start line is not a transition
+
+    _save_settings({"perception.encoder": "tier-0"})
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="iyyh_plugin_canon"):
+        assert provider() == {"perception.encoder": "tier-0"}
+    assert sum("encoder canon" in r.message for r in caplog.records) == 1
+
+
 def test_provider_falls_back_to_ctx_when_db_silent(_tmp_db):
     mod = _plugin_module()
     provider = mod._live_encoder_provider(

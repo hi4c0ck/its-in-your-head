@@ -4,6 +4,8 @@ Hook bodies live in core/collector.py (C7 Lane A); this module only wires
 them. See ARCHITECTURE.md for locked decisions and doc pointers.
 """
 import logging
+import sys
+import time
 
 try:  # hermes namespaced import (gateway) vs top-level import (tests)
     from . import metrics
@@ -13,6 +15,12 @@ except ImportError:
     from core import collector
 
 logger = logging.getLogger(__name__)
+
+
+def _exc_brief() -> str:
+    """A one-line exception brief for bounded log lines (never the trace)."""
+    exc = sys.exc_info()[1]
+    return f"{type(exc).__name__}: {exc}" if exc else "unknown"
 
 
 def _import_engine():
@@ -25,7 +33,7 @@ def _import_engine():
     return engine
 
 
-def _live_encoder_provider(ctx):
+def _live_encoder_provider(ctx, ttl: float = 5.0):
     """Return a live-settings callable the Engine re-reads on each encode.
 
     Encoder canon (2026-12-14, Lane B): the durable profile-DB
@@ -37,6 +45,8 @@ def _live_encoder_provider(ctx):
     chain instead of crashing the encode path.
     """
     cache: list = [0.0, None]  # [expires_at_monotonic, resolved dict]
+    last_good: list = [None]   # last successfully-resolved encoder name
+    fault_logged: list = [0.0] # monotonic ts of last fault log (bounded)
 
     def _resolve():
         # 1) DB canon.
@@ -54,15 +64,47 @@ def _live_encoder_provider(ctx):
                 conn.close()
             value = doc.get("perception.encoder")
             if value in ("tier-0", "tier-1-onnx"):
+                if last_good[0] != value:
+                    logger.warning(
+                        "its-in-your-head: encoder canon %s -> %s "
+                        "(db plugin_settings)", last_good[0], value)
+                    last_good[0] = value
                 return {"perception.encoder": value}
+            # Present-but-unset or invalid value: not a fault — fall
+            # through to the ctx config fallback below (legacy mirror
+            # semantics, pinned by test_encoder_canon).
         except Exception:
-            pass
+            # 2026-12-16 silent-flip fault class: a transient DB lock
+            # during an encode burst made this raise; the old code
+            # swallowed to {} and the engine STUCK on Tier-0 for the
+            # rest of the process life (no log line, friction lane
+            # dead). Sticky-healthy: an I/O fault retains the last
+            # successfully-resolved canon — a lock must never
+            # downgrade the encoder. Bounded log: first fault + at
+            # most one per 60s thereafter.
+            now = time.monotonic()
+            if fault_logged[0] == 0.0 or now - fault_logged[0] >= 60.0:
+                logger.warning(
+                    "its-in-your-head: encoder DB read failed (%s); "
+                    "retaining last-good %s",
+                    _exc_brief(), last_good[0] or "(none yet)")
+                fault_logged[0] = now
+            if last_good[0]:
+                return {"perception.encoder": last_good[0]}
+            # Fault without a last-good value: fall through to the ctx
+            # fallback below (legacy mirror), exactly as the pre-sticky
+            # chain did — only a RETAINED last-good short-circuits it.
         # 2) ctx config fallback (legacy mirror).
         try:
             get = getattr(ctx, "get_config", None)
             if callable(get):
                 value = get("perception.encoder", None)
                 if value in ("tier-0", "tier-1-onnx"):
+                    if last_good[0] != value:
+                        logger.warning(
+                            "its-in-your-head: encoder via ctx fallback "
+                            "%s -> %s", last_good[0], value)
+                        last_good[0] = value
                     return {"perception.encoder": value}
         except Exception:
             pass
@@ -74,7 +116,7 @@ def _live_encoder_provider(ctx):
             now = _time.monotonic()
             if cache[1] is None or now >= cache[0]:
                 cache[1] = _resolve()
-                cache[0] = now + 5.0
+                cache[0] = now + ttl
             return dict(cache[1])
         except Exception:
             return {}
@@ -97,6 +139,23 @@ _on_session_end = collector._on_session_end
 
 
 def register(ctx):
+    # Pin the plugin data home deterministically from ctx BEFORE any
+    # storage/model resolution can happen. 2026-12-16 split-brain:
+    # gateway host children lack HERMES_HOME (the owner profile is bound
+    # in the gateway via scope contextvars — not process-bound), so
+    # ambient resolution in a child outside a serving task landed on
+    # the default home: capsules/fstate in the wrong DB, ONNX env scan
+    # missing the named profile's interpreter, engine pinned Tier-0,
+    # friction lane dead — all without a log line. The pin is a pure
+    # computation (no I/O): safe under the doctor's temp-home register.
+    try:
+        try:
+            from .core import home_pin
+        except ImportError:
+            from core import home_pin
+        home_pin.pin_from_ctx(ctx)
+    except Exception:
+        logger.warning("its-in-your-head: home pin failed; ambient resolution")
     collector.set_ctx(ctx)
     ctx.register_hook("pre_llm_call", _on_pre_llm_call)
     ctx.register_hook("post_api_request", _on_post_api_request)

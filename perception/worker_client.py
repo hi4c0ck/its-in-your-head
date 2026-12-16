@@ -730,14 +730,41 @@ def _safe_model_dirname(model_id: str) -> str:
     return model_id.replace("/", "--")
 
 
-def resolve_data_root() -> Path:
-    """Same resolution as storage/database.py / tools/fetch_onnx_model.py.
+def _pinned_plugin_data_root() -> Path | None:
+    """core/home_pin's pinned profile-home plugin-data root, or None.
 
-    The active profile's plugin-data dir, via plugin_storage — never a
-    silent home-dir fallback: that would land outside the active
-    profile. When Hermes storage is unavailable this is an explicit
-    error, not a guess.
+    The gateway host children lack HERMES_HOME, so ambient resolution
+    lands on the default home and the ONNX env scan misses the named
+    profile's provisioned interpreter. The pin (ctx.profile_name at
+    register time) is deterministic in every process. Never raises."""
+    try:
+        try:
+            from core import home_pin as _hp
+        except ImportError:
+            from .core import home_pin as _hp
+        home = _hp.pinned_home()
+        if home is None:
+            return None
+        root = Path(home) / "plugin-data" / PLUGIN_ID
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+    except Exception:
+        return None
+
+
+def resolve_data_root() -> Path:
+    """The plugin-data dir every data path resolves under.
+
+    Prefers the core/home_pin-pinned profile home (deterministic in
+    gateway AND host children — see _pinned_plugin_data_root), else the
+    active profile's plugin-data dir via plugin_storage, never a silent
+    home-dir fallback: that would land outside the active profile.
+    When Hermes storage is unavailable this is an explicit error, not a
+    guess.
     """
+    pinned = _pinned_plugin_data_root()
+    if pinned is not None:
+        return pinned
     try:
         from plugins.plugin_storage import plugin_data_dir
 
@@ -780,6 +807,13 @@ def resolve_model_dir(model_dir: str | Path | None = None) -> Path:
 
 def _pm_env_scan_homes() -> list[Path]:
     homes: list[Path] = []
+    try:
+        pinned_home = _pinned_plugin_data_root()  # plugin-data root, or None
+        if pinned_home is not None:
+            # <profile home>/plugin-data/<id> -> <profile home>
+            homes.append(pinned_home.parents[1])
+    except Exception:
+        pass
     env_home = os.environ.get("HERMES_HOME")
     if env_home:
         homes.append(Path(env_home))
