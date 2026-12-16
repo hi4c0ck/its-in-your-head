@@ -809,34 +809,9 @@ def build_lanes(registry, prototypes, session_state=None,
     # accumulator's F' and the entry exists only from the D4 lane tier
     # up. The pane's glitch reads the top-level ``upset`` block, never
     # this entry.
-    if upset is not None:
-        # 2026-12-16: the "user" friction row reflects SUSTAINED
-        # dissatisfaction, not only the immediate decaying F'. A Russian
-        # expletive scores ~0.53-0.58 when the encoder is up, but the
-        # immediate F' window floors/decays (live: F'=0.189, upset_turns=0
-        # while the slow mood M=0.531). Value = max(F', mood-intensity);
-        # the row opens when EITHER reaches the lane tier, so "you've been
-        # grumpy" lights the lane even after the immediate burst settles.
-        #
-        # SCALE CARE: F' is already an intensity in [0,1] (0 = calm). The
-        # mood M instead spans [0,1] with 0.5 = NEUTRAL, so its
-        # dissatisfaction intensity is the distance above neutral, doubled
-        # back to [0,1] (M=0.5 -> 0, M=1.0 -> 1.0). A neutral or calm mood
-        # must NOT open the lane -- only sustained grumpiness does.
-        from .upset import UPSET_LANE_TIER as _lane_tier
-        up_immediate = float(upset.get("value") or 0.0)          # F'
-        _m = float(upset.get("mood") or 0.0)
-        up_mood_intensity = min(1.0, max(0.0, (_m - 0.5) * 2.0))
-        up_value = round(min(1.0, max(0.0,
-            max(up_immediate, up_mood_intensity))), 4)
-        _up_open = (int(upset.get("tier") or 0) >= 1
-                    or up_value >= _lane_tier)
-    else:
-        up_value = None
-        _up_open = False
-    if _up_open:
-        assert upset is not None        # _up_open is only set from the
-        # non-None branch above
+    if upset is not None and int(upset.get("tier") or 0) >= 1:
+        up_value = round(
+            min(1.0, max(0.0, float(upset.get("value") or 0.0))), 4)
         up_turns = int(upset.get("upset_turns") or 0)
         # (a) attribution: land the reasoning-narrated friction on the tool
         # that was active when the reasoning arrived. Legacy mirrors have
