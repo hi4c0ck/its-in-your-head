@@ -580,3 +580,42 @@ def test_vector_space_cross_dim_reachability():
     lanes = build_lanes(reg, protos, goal_vector=None,
                         capsules_by_tool=capsules, vector_space=SKETCH_SPACE)
     assert _lane_tool(lanes, "goal", "read_file")["state"] == "empty"
+
+
+def test_channel_evidence_now_cap():
+    """2026-12-16: PULSE owns the NOW snapshot — a similarity channel's
+    evidence is the last PULSE_CHANNEL_EVIDENCE_MAX_AGE_S (1 h) of
+    capsules. Stale capsules (a tool that cooled down hours ago) must NOT
+    keep its lane pinned ("infinite ones"); fresh capsules open it; a
+    mixed window counts only the fresh part toward sustained; a capsule
+    without a ts (lost metadata) is never hidden."""
+    reg = _FakeRegistry([_row("browser", 7)])
+    protos = _FakeProtos({
+        "browser": {"good": [[1.0, 0.0]] * 3, "friction": [],
+                    "objective_friction": []},
+    })
+    from pulse.matrix import _channel_value, PULSE_CHANNEL_EVIDENCE_MAX_AGE_S
+    now = 1_000_000.0
+    stale_age = PULSE_CHANNEL_EVIDENCE_MAX_AGE_S + 3600
+    stale = [{"vector": [1.0, 0.0], "ts": now - stale_age}
+             for _ in range(5)]
+    # All stale -> no NOW evidence -> honest absence, the lane goes out.
+    gone = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
+                       capsules_by_tool={"browser": stale}, now=now)
+    assert gone["good"][0]["value"] is None
+    # Fresh sustained burst -> top tier open exactly as before the cap.
+    fresh = [{"vector": [1.0, 0.0], "ts": now - 60.0} for _ in range(5)]
+    live = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
+                       capsules_by_tool={"browser": fresh}, now=now)
+    assert live["good"][0]["value"] == _channel_value([1.0] * 5, 0.6) == 1.0
+    # Mixed: stale highs + ONE fresh high -> only the fresh counts
+    # (n_high = 1, the single-spike cap applies, top tier stays closed).
+    mixed = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
+                         capsules_by_tool={"browser": stale + fresh[:1]},
+                         now=now)
+    assert mixed["good"][0]["value"] == _channel_value([1.0], 0.6)
+    # Lost ts -> kept in evidence, never hidden.
+    no_ts = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
+                        capsules_by_tool={"browser": [{"vector": [1.0, 0.0]}]},
+                        now=now)
+    assert no_ts["good"][0]["value"] == _channel_value([1.0], 0.6)

@@ -73,6 +73,16 @@ PULSE_TOP_NEED = 4
 # the "high bar" a capsule must clear to count as sustained evidence.
 PULSE_HIGH_BAR_FRAC = 0.5
 
+# 2026-12-16: NOW-snapshot cap on channel evidence (doc pin: "PULSE owns the
+# NOW snapshot" — activity + similarity + freshness + momentum). A capsule
+# counts for the good / user-friction / objective channels only while it
+# is fresh: the documented 1 h prior of the removed P2 half-life model
+# (PULSE_VALUE_HALF_LIFE_S = 3600, tools/check_contracts history) is the
+# NOW boundary. Without it the all-time fallback window kept a cooled
+# tool's stale high capsules counting forever ("infinite ones" — a lane
+# pinned at top tier hours after the tool went quiet) and never went out.
+PULSE_CHANNEL_EVIDENCE_MAX_AGE_S = 3600.0
+
 
 def _score_to_bubbles(score: float | None, threshold: float) -> float:
     """Map a similarity score to a 0..PULSE_BUBBLE_MAX bubble count.
@@ -595,6 +605,17 @@ def build_lanes(registry, prototypes, session_state=None,
             tool, prototypes, "friction", vector_space)
         obj_scored, obj_supported = _gated_bank(
             tool, prototypes, "objective_friction", vector_space)
+        # 2026-12-16 NOW cap: channel evidence = FRESH capsules only (the
+        # last PULSE_CHANNEL_EVIDENCE_MAX_AGE_S). A tool that cooled down
+        # hours ago carries no NOW evidence: its good / user-friction /
+        # objective channels honestly go back to "no reading" (None), so the
+        # bubbles come in with the cranking and go out with the cooldown.
+        # A capsule without a ts (lost metadata) is not hidden — it stays
+        # in evidence (degrade open, never hide data).
+        evidence = [c for c in capsules
+                    if c.get("ts") is None
+                    or (now_ts - float(c["ts"])) <=
+                    PULSE_CHANNEL_EVIDENCE_MAX_AGE_S]
         good_count = len(bank["good"])  # raw evidence fact
         user_count = len(user_supported)
         obj_count = len(obj_supported)
@@ -616,11 +637,11 @@ def build_lanes(registry, prototypes, session_state=None,
         # similarity = more progress bubbles). Honest absence preserved:
         # None when the tool has no bank or no capsules to score.
         good_value = (_channel_value(
-            _capsule_sims(capsules, good_scored), thr["good"])
-            if (good_scored and capsules) else None)
+            _capsule_sims(evidence, good_scored), thr["good"])
+            if (good_scored and evidence) else None)
         user_hint = (_channel_value(
-            _capsule_sims(capsules, user_scored), thr["friction"])
-            if (user_scored and capsules) else None)
+            _capsule_sims(evidence, user_scored), thr["friction"])
+            if (user_scored and evidence) else None)
         good.append({
             "tool_id": tid, "tool_name": tool, "rank": 0,
             "value": good_value, "threshold": thr["good"],
@@ -657,10 +678,12 @@ def build_lanes(registry, prototypes, session_state=None,
         # perceptual curve as the user channel, but capped at
         # PULSE_OBJ_HINT_CAP (3.6 bubbles) so a thin system-detected signal
         # can never out-read real user anger.
-        obj_acc = _channel_value(
-            _capsule_sims(capsules, obj_scored), thr["friction"])
+        obj_acc = (_channel_value(
+            _capsule_sims(evidence, obj_scored), thr["friction"])
+            if (obj_scored and evidence) else None)
         obj_hint = (round(min(obj_acc, PULSE_OBJ_HINT_CAP), 4)
-                    if (obj_scored and capsules) else None)
+                    if (obj_scored and evidence and obj_acc is not None)
+                    else None)
         friction_value = user_hint
         friction.append({
             "tool_id": tid, "tool_name": tool, "rank": 0,
