@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Optional
@@ -102,10 +103,6 @@ def _registry_path(model_dir: Path) -> Path:
     return _registry_dir(model_dir) / "daemon.json"
 
 
-def _lock_path(model_dir: Path) -> Path:
-    return _registry_dir(model_dir) / "daemon.lock"
-
-
 def build_daemon_cmdline() -> str:
     venv = resolve_daemon_venv_python()
     model_dir = shared_model_dir()
@@ -170,22 +167,58 @@ def _session_of_pid(pid: int) -> Optional[int]:
         return None
 
 
-def _file_lock(model_dir: Path):
-    """Cross-process advisory lock (Windows msvcrt). Context manager."""
+def _global_lock_path() -> Path:
+    """One cross-context spawn lock for the shared daemon, keyed by the
+    (global) pipe name under the per-user temp dir.
+
+    This is the SAME file for every Hermes context that shares an OS user
+    (the global home AND every profile home all run as one user, so
+    ``tempfile.gettempdir()`` is identical for all of them). That is the whole
+    point: the previous lock was per-``model_dir`` (``shared_model_dir()``
+    resolves to a different path string per context -- the global-home junction
+    path vs a profile-home path -- so two concurrent ``ensure_daemon()``
+    callers took two DIFFERENT lock files and both spawned, leaving two
+    daemons on the one ``iwyh-onnx`` pipe). A single global lock makes every
+    spawner serialize on one file, so exactly one daemon is ever created.
+    """
+    return Path(tempfile.gettempdir()) / f"{DAEMON_PIPE_NAME}-daemon.lock"
+
+
+def _file_lock(model_dir: Optional[Path] = None):
+    """Cross-process advisory lock (Windows msvcrt). Context manager.
+
+    ``model_dir`` is accepted for signature stability but IGNORED: the lock
+    file is the single global one (see ``_global_lock_path``), shared by every
+    context, so concurrent spawners from different Hermes homes still
+    serialize on the same file.
+    """
     import msvcrt
+
+    lockp = _global_lock_path()
 
     class _Lock:
         def __enter__(self):
-            self._f = open(_lock_path(model_dir), "a")
+            lockp.parent.mkdir(parents=True, exist_ok=True)
+            self._f = open(lockp, "a+")
             self._f.seek(0)
-            self._f.write(f"{os.getpid()}\n")
-            self._f.flush()
             while True:
                 try:
                     msvcrt.locking(self._f.fileno(), msvcrt.LK_LOCK, 1)
-                    return self
+                    break
                 except OSError:
                     time.sleep(0.05)
+            # Write the owner pid only NOW that we hold the byte-range lock.
+            # A pre-lock write/flush to byte 0 is a Windows sharing violation
+            # when another spawner is holding the lock (the old per-model_dir
+            # lock never raced on one file, so this bug stayed latent until the
+            # lock went global).
+            try:
+                self._f.seek(0)
+                self._f.write(f"{os.getpid()}\n")
+                self._f.flush()
+            except Exception:
+                pass
+            return self
 
         def __exit__(self, *exc):
             try:
