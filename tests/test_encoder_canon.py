@@ -55,7 +55,7 @@ def test_provider_db_wins_over_ctx(_tmp_db):
     mod = _plugin_module()
     provider = mod._live_encoder_provider(
         _Ctx({"perception.encoder": "tier-0"}))
-    assert provider() == {"perception.encoder": "tier-1-onnx"}
+    assert provider()["perception.encoder"] == "tier-1-onnx"
 
 
 def test_provider_fault_retains_last_good(_tmp_db, monkeypatch, caplog):
@@ -69,7 +69,7 @@ def test_provider_fault_retains_last_good(_tmp_db, monkeypatch, caplog):
     mod = _plugin_module()
     ctx = _Ctx({})  # ctx fallback would be {} — must NOT be consulted
     provider = mod._live_encoder_provider(ctx, ttl=0.0)
-    assert provider() == {"perception.encoder": "tier-1-onnx"}
+    assert provider()["perception.encoder"] == "tier-1-onnx"
 
     import storage.userstore as userstore
 
@@ -80,10 +80,10 @@ def test_provider_fault_retains_last_good(_tmp_db, monkeypatch, caplog):
     import logging
 
     with caplog.at_level(logging.WARNING, logger="iyyh_plugin_canon"):
-        assert provider() == {"perception.encoder": "tier-1-onnx"}
+        assert provider()["perception.encoder"] == "tier-1-onnx"
     assert any("encoder DB read failed" in r.message for r in caplog.records)
     # The retained value is still the LAST GOOD one, not the ctx mirror.
-    assert provider() == {"perception.encoder": "tier-1-onnx"}
+    assert provider()["perception.encoder"] == "tier-1-onnx"
 
 
 def test_provider_fault_without_last_good_falls_to_ctx(_tmp_db, monkeypatch):
@@ -98,7 +98,7 @@ def test_provider_fault_without_last_good_falls_to_ctx(_tmp_db, monkeypatch):
     monkeypatch.setattr(userstore, "load",
                        lambda conn: (_ for _ in ()).throw(
                            RuntimeError("disk lock")))
-    assert provider() == {"perception.encoder": "tier-1-onnx"}
+    assert provider()["perception.encoder"] == "tier-1-onnx"
 
 
 def test_provider_canon_transition_is_logged(_tmp_db, monkeypatch, caplog):
@@ -107,14 +107,14 @@ def test_provider_canon_transition_is_logged(_tmp_db, monkeypatch, caplog):
     _save_settings({"perception.encoder": "tier-1-onnx"})
     mod = _plugin_module()
     provider = mod._live_encoder_provider(_Ctx({}), ttl=0.0)
-    assert provider() == {"perception.encoder": "tier-1-onnx"}
+    assert provider()["perception.encoder"] == "tier-1-onnx"
     caplog.clear()  # the None -> tier-1-onnx start line is not a transition
 
     _save_settings({"perception.encoder": "tier-0"})
     import logging
 
     with caplog.at_level(logging.WARNING, logger="iyyh_plugin_canon"):
-        assert provider() == {"perception.encoder": "tier-0"}
+        assert provider()["perception.encoder"] == "tier-0"
     assert sum("encoder canon" in r.message for r in caplog.records) == 1
 
 
@@ -122,7 +122,7 @@ def test_provider_falls_back_to_ctx_when_db_silent(_tmp_db):
     mod = _plugin_module()
     provider = mod._live_encoder_provider(
         _Ctx({"perception.encoder": "tier-1-onnx"}))
-    assert provider() == {"perception.encoder": "tier-1-onnx"}
+    assert provider()["perception.encoder"] == "tier-1-onnx"
 
 
 def test_provider_invalid_db_value_falls_back(_tmp_db):
@@ -130,7 +130,7 @@ def test_provider_invalid_db_value_falls_back(_tmp_db):
     mod = _plugin_module()
     provider = mod._live_encoder_provider(
         _Ctx({"perception.encoder": "tier-0"}))
-    assert provider() == {"perception.encoder": "tier-0"}
+    assert provider()["perception.encoder"] == "tier-0"
 
 
 def test_engine_status_effective_and_worker_na(_tmp_db):
@@ -147,3 +147,25 @@ def test_settings_response_carries_effective(_tmp_db):
     out = api.settings()
     assert out["encoder_effective"] == "tier-0"
     assert out["encoder_worker"] == "n/a"
+
+
+def test_provider_exposes_onnx_daemon_keys(_tmp_db):
+    """Option S + A-cutover: the engine reads these LIVE through the
+    provider, so the provider must surface them. Before this, only
+    perception.encoder was returned, so the engine's live reload
+    clobbered use_daemon to False on every _get_backend() call and the
+    daemon path could never activate."""
+    _save_settings({"perception.onnx_shared_daemon": True,
+                    "perception.onnx_owner_gate": True})
+    mod = _plugin_module()
+    out = mod._live_encoder_provider(_Ctx({}))()
+    assert out["perception.onnx_shared_daemon"] is True
+    assert out["perception.onnx_owner_gate"] is True
+
+
+def test_provider_daemon_keys_default_false(_tmp_db):
+    """Keys absent from the durable store surface as False (off)."""
+    mod = _plugin_module()
+    out = mod._live_encoder_provider(_Ctx({}))()
+    assert out.get("perception.onnx_shared_daemon") is False
+    assert out.get("perception.onnx_owner_gate") is False

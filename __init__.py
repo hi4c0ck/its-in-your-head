@@ -49,6 +49,26 @@ def _live_encoder_provider(ctx, ttl: float = 5.0):
     fault_logged: list = [0.0] # monotonic ts of last fault log (bounded)
 
     def _resolve():
+        doc = None  # the durable plugin_settings document (None on a read fault)
+
+        def _daemon_flags(src):
+            # Option S + A-cutover keys the engine reads LIVE through this
+            # provider. Sourced from the same document the pane persists
+            # (``src``), else the ctx config mirror, else False (off).
+            # Without exposing them here, the engine's live reload would
+            # clobber ``use_daemon`` to False on every _get_backend() call
+            # (a key the provider didn't return reads as None).
+            out = {}
+            for key in ("perception.onnx_shared_daemon",
+                        "perception.onnx_owner_gate"):
+                if src is not None and key in src:
+                    out[key] = bool(src.get(key))
+                else:
+                    get = getattr(ctx, "get_config", None)
+                    out[key] = (bool(get(key, False))
+                                if callable(get) else False)
+            return out
+
         # 1) DB canon.
         try:
             try:
@@ -69,7 +89,7 @@ def _live_encoder_provider(ctx, ttl: float = 5.0):
                         "its-in-your-head: encoder canon %s -> %s "
                         "(db plugin_settings)", last_good[0], value)
                     last_good[0] = value
-                return {"perception.encoder": value}
+                return {"perception.encoder": value, **_daemon_flags(doc)}
             # Present-but-unset or invalid value: not a fault — fall
             # through to the ctx config fallback below (legacy mirror
             # semantics, pinned by test_encoder_canon).
@@ -90,7 +110,7 @@ def _live_encoder_provider(ctx, ttl: float = 5.0):
                     _exc_brief(), last_good[0] or "(none yet)")
                 fault_logged[0] = now
             if last_good[0]:
-                return {"perception.encoder": last_good[0]}
+                return {"perception.encoder": last_good[0], **_daemon_flags(doc)}
             # Fault without a last-good value: fall through to the ctx
             # fallback below (legacy mirror), exactly as the pre-sticky
             # chain did — only a RETAINED last-good short-circuits it.
@@ -105,10 +125,10 @@ def _live_encoder_provider(ctx, ttl: float = 5.0):
                             "its-in-your-head: encoder via ctx fallback "
                             "%s -> %s", last_good[0], value)
                         last_good[0] = value
-                    return {"perception.encoder": value}
+                    return {"perception.encoder": value, **_daemon_flags(doc)}
         except Exception:
             pass
-        return {}
+        return _daemon_flags(doc)
 
     def provider():
         try:
