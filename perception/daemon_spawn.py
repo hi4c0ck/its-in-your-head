@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 from typing import Optional
@@ -169,19 +168,24 @@ def _session_of_pid(pid: int) -> Optional[int]:
 
 def _global_lock_path() -> Path:
     """One cross-context spawn lock for the shared daemon, keyed by the
-    (global) pipe name under the per-user temp dir.
+    (global) pipe name under the per-USER ``LOCALAPPDATA`` dir.
 
     This is the SAME file for every Hermes context that shares an OS user
-    (the global home AND every profile home all run as one user, so
-    ``tempfile.gettempdir()`` is identical for all of them). That is the whole
-    point: the previous lock was per-``model_dir`` (``shared_model_dir()``
-    resolves to a different path string per context -- the global-home junction
-    path vs a profile-home path -- so two concurrent ``ensure_daemon()``
-    callers took two DIFFERENT lock files and both spawned, leaving two
-    daemons on the one ``iwyh-onnx`` pipe). A single global lock makes every
-    spawner serialize on one file, so exactly one daemon is ever created.
+    (the global home AND every profile home all run as one user). The version
+    that keyed it on ``tempfile.gettempdir()`` was BROKEN: Hermes overrides
+    ``TMPDIR`` to a per-profile scratch dir, and ``gettempdir()`` follows
+    ``TMPDIR`` -- so the lock file differed per context and two concurrent
+    ``ensure_daemon()`` callers took two DIFFERENT lock files and both
+    spawned, leaving two daemons on the one ``iwyh-onnx`` pipe.
+
+    ``LOCALAPPDATA`` (``%LOCALAPPDATA%`` = C:\\Users\\<user>\\AppData\\Local)
+    is stable per OS user and is NOT shadowed by the ``TMPDIR`` override, so
+    every context serializes on the one file. Falls back to
+    ``~\\AppData\\Local`` if the env var is ever unset.
     """
-    return Path(tempfile.gettempdir()) / f"{DAEMON_PIPE_NAME}-daemon.lock"
+    localapp = os.environ.get("LOCALAPPDATA")
+    base = Path(localapp) if localapp else Path(os.path.expanduser("~")) / "AppData" / "Local"
+    return base / "iwyh" / f"{DAEMON_PIPE_NAME}-daemon.lock"
 
 
 def _file_lock(model_dir: Optional[Path] = None):

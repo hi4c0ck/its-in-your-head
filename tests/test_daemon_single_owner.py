@@ -37,16 +37,29 @@ _SKIP_NO_WIN = pytest.mark.skipif(not _IS_WIN,
                                  reason="msvcrt cross-process lock is Windows-only")
 
 
-def test_global_lock_path_is_context_independent():
-    """The lock is one global, pipe-keyed file -- not per model_dir/context."""
+def test_global_lock_path_is_context_independent(monkeypatch):
+    """The lock is one global, pipe-keyed file under a STABLE per-user root
+    (LOCALAPPDATA) -- NOT under the TMPDIR-overridden ``gettempdir()``.
+
+    The bug this pins: ``gettempdir()`` follows ``TMPDIR``, and Hermes sets
+    ``TMPDIR`` to a per-profile scratch dir, so a ``gettempdir()``-keyed lock
+    silently became per-context -- two spawners took two different files and
+    both spawned. The lock must not move when ``TMPDIR``/``TEMP``/``TMP``
+    change.
+    """
     from perception import daemon_spawn as ds
     p = ds._global_lock_path()
     assert p == ds._global_lock_path()  # stable across calls
     assert p.name.endswith("iwyh-onnx-daemon.lock")
-    # It lives in the per-user temp dir (shared by every Hermes context
-    # that runs as the same OS user), not under a context-dependent root.
-    import tempfile
-    assert p.parent == Path(tempfile.gettempdir())
+    for var in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(var, "C:\\fake\\per-context\\scratch")
+    p2 = ds._global_lock_path()
+    assert p == p2, "lock path must be context-independent (not TMPDIR-keyed)"
+    import os
+    localapp = os.environ.get("LOCALAPPDATA")
+    if localapp:
+        assert p == os.path.join(localapp, "iwyh", "iwyh-onnx-daemon.lock") \
+            or p == Path(localapp, "iwyh", "iwyh-onnx-daemon.lock")
 
 
 # -- driver: runs in a child process, patches the fakes, calls ensure_daemon --
@@ -135,3 +148,79 @@ def test_concurrent_ensure_daemon_no_spawn_when_pipe_up(tmp_path):
     """Pipe already up: concurrent callers connect, zero spawns."""
     spawns = _run_drivers(2, tmp_path, preset_pipe_up=True)
     assert spawns == 0, f"expected 0 spawns when the pipe is already up, got {spawns}"
+
+
+# -- server-side single-owner (pipe_server.pipe_already_served) -------------
+# The client-side ensure_daemon lock (above) stops two CONCURRENT spawners from
+# both creating a daemon. But if two daemons both start in a window where the
+# pipe was free, each forms its own 16-instance pool and BOTH persist. The
+# server-side probe (pipe_server.run self-exits when a live owner is present)
+# closes that hole. These tests exercise it with REAL named pipes (a unique
+# uuid name per test, so they never touch the production iwyh-onnx pipe).
+
+def _import_pipe_server():
+    import sys
+    ow = ROOT / "onnx-worker"
+    if str(ow) not in sys.path:
+        sys.path.insert(0, str(ow))
+    import pipe_server
+    return pipe_server
+
+
+@_SKIP_NO_WIN
+def test_pipe_already_served_probe():
+    """probe: False with no owner, True once a live owner serves the pipe."""
+    import time
+    import uuid
+    pipe_server = _import_pipe_server()
+    name = "iwyh-test-" + uuid.uuid4().hex[:8]
+    assert pipe_server.pipe_already_served(name, timeout_s=0.5) is False
+
+    def _h(req):
+        return {"ok": True} if req.get("op") == "ping" else None
+
+    srv = pipe_server._Server(name, _h, max_clients=2, idle_exit_s=0.0)
+    srv.start()
+    try:
+        for _ in range(50):
+            if pipe_server.pipe_already_served(name, timeout_s=0.2):
+                break
+            time.sleep(0.1)
+        assert pipe_server.pipe_already_served(name, timeout_s=0.5) is True
+    finally:
+        srv.stop()
+
+
+@_SKIP_NO_WIN
+def test_duplicate_daemon_run_self_exits():
+    """A second run() on an already-served pipe self-exits 0, no 2nd pool."""
+    import subprocess
+    import time
+    import uuid
+    pipe_server = _import_pipe_server()
+    name = "iwyh-test-" + uuid.uuid4().hex[:8]
+    owner_src = (
+        "import sys; sys.path.insert(0, %r); import pipe_server; "
+        "pipe_server.run(%r, lambda r: {'ok': True} if r.get('op')=='ping' "
+        "else None, max_clients=4)" % (str(ROOT / "onnx-worker"), name)
+    )
+    owner = subprocess.Popen([sys.executable, "-c", owner_src],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True)
+    try:
+        for _ in range(100):
+            if pipe_server.pipe_already_served(name, timeout_s=0.3):
+                break
+            time.sleep(0.1)
+        assert pipe_server.pipe_already_served(name, timeout_s=0.5), \
+            "owner pipe never came up"
+        # The duplicate: same pipe already served -> run() must self-exit 0
+        # (NOT block, NOT form a second pool).
+        rc = pipe_server.run(name, lambda r: None, max_clients=4)
+        assert rc == 0, f"expected duplicate run() to self-exit 0, got {rc}"
+    finally:
+        owner.terminate()
+        try:
+            owner.wait(timeout=10)
+        except Exception:
+            pass

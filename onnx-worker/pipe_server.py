@@ -23,6 +23,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import sys
 import threading
 import time
 from typing import Callable, Optional
@@ -45,6 +46,7 @@ PIPE_UNLIMITED_INSTANCES = 0xFF
 FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 ERROR_PIPE_BUSY = 0x2A          # 42
 ERROR_BROKEN_PIPE = 0x00000035  # 53
+ERROR_FILE_NOT_FOUND = 2        # 2
 NMPWAIT_WAITFORONE = 0x00000001
 NMPWAIT_NOWAIT = 0x00000002
 INFINITE = 0xFFFFFFFF
@@ -89,6 +91,48 @@ else:
 
 def _pipe_name(name: str) -> str:
     return name if name.startswith("\\\\.") else f"\\\\.\\pipe\\{name.lstrip(chr(92))}"
+
+
+def pipe_already_served(name: str, timeout_s: float = 5.0) -> bool:
+    """Return True when a live daemon is already serving this pipe.
+
+    A named pipe is ephemeral: a daemon that dies leaves no pipe name behind
+    (the OS closes its instance handles). So ``WaitNamedPipeW`` with a 0-timeout
+    is a clean ownership probe:
+
+      * it returns TRUE when an instance exists and can accept a connection
+        -> a serving daemon owns the pipe;
+      * it returns FALSE with ``ERROR_FILE_NOT_FOUND`` when the pipe name does
+        not exist -> no owner, this process may become the owner;
+      * it returns FALSE with ``ERROR_PIPE_BUSY`` when instances exist but are
+        all connected -> a serving daemon (busy) owns the pipe.
+
+    This is the SERVER-side half of the single-owner guarantee. The
+    client-side ``ensure_daemon`` lock (daemon_spawn) already prevents two
+    *concurrent* spawners from both creating a daemon; this probe closes the
+    remaining hole where two daemons both start in a window where the pipe was
+    free and each forms its own instance pool. The duplicate self-exits here
+    instead of persisting as a second live owner.
+    """
+    if _KERNEL32 is None:
+        return False
+    pipe = _pipe_name(name)
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while True:
+        ok = _KERNEL32.WaitNamedPipeW(pipe, 0)  # 0 = return immediately
+        if ok:
+            return True  # an instance is ready to accept a client -> served
+        err = _KERNEL32.GetLastError()
+        if err == ERROR_FILE_NOT_FOUND:
+            return False  # no such pipe -> nothing serving it
+        if err == ERROR_PIPE_BUSY:
+            # Instances exist but are all busy: a daemon is serving. Wait a
+            # little and re-probe; if it stays busy we treat it as owned.
+            if time.monotonic() > deadline:
+                return True
+            time.sleep(0.1)
+            continue
+        return False
 
 
 class _Server:
@@ -227,6 +271,15 @@ def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
     if _KERNEL32 is None:
         raise RuntimeError(
             "the ONNX shared-daemon named-pipe server is Windows-only")
+    if pipe_already_served(pipe_name):
+        # A live daemon already owns this pipe. This process is the duplicate
+        # (the client-side ensure_daemon guard normally prevents this; two can
+        # coexist only if both start while the pipe was free). Self-exit
+        # instead of forming a second instance pool: exactly one daemon per
+        # pipe, enforced on the server side as well as the client.
+        print(f"iwyh: pipe {pipe_name!r} already served by a live daemon; "
+              f"this duplicate is exiting (single-owner)", file=sys.stderr)
+        return 0
     srv = _Server(pipe_name, handle_fn, max_clients=max_clients,
                   idle_exit_s=idle_exit_s)
     srv.start()
