@@ -225,8 +225,9 @@ def _force_fprime(acc, value):
 
 
 def test_tier_boundaries():
-    for value, tier in ((0.0, 0), (0.2999, 0), (UPSET_LANE_TIER, 1),
-                        (0.5, 1), (UPSET_GLITCH_TIER, 2), (1.0, 2)):
+    for value, tier in ((0.0, 0), (UPSET_LANE_TIER - 0.0001, 0),
+                        (UPSET_LANE_TIER, 1), (0.5, 1),
+                        (UPSET_GLITCH_TIER, 2), (1.0, 2)):
         acc = _acc()
         _force_fprime(acc, value)
         p = acc.payload()

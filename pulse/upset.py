@@ -49,7 +49,15 @@ logger = logging.getLogger(__name__)
 UPSET_DECAY = 0.73            # per-turn recency decay (owner-locked)
 UPSET_WINDOW = 6              # strict window in turns (owner-locked)
 _UPSET_WINDOW_NORM = sum(UPSET_DECAY ** i for i in range(UPSET_WINDOW))
-UPSET_LANE_TIER = 0.30        # D4: the friction-lane user entry appears
+UPSET_LANE_TIER = 0.20        # D4: the friction-lane user entry appears
+                              # 2026-12-17 (owner: "values must be visible"):
+                              # 0.30 sat ABOVE the owner's real irritation
+                              # (live F' ~0.22-0.28 for a genuinely annoyed
+                              # session), so the lane entry never lit. 0.20
+                              # sits just under that band — mild, real
+                              # irritation shows; the MiniLM neutral floor
+                              # (~0.1) still stays dark. Glitch (0.65) and
+                              # the upset-turn counter (0.30) are untouched.
 UPSET_GLITCH_TIER = 0.65     # D4: the sustained portrait glitch is active
 UPSET_UPSET_SCORE_MIN = 0.30  # a turn whose s >= this counts as an
 UPSET_IMMEDIACY_THRESHOLD = 0.40  # 2026-12-15: 0.40 is already a
@@ -74,7 +82,10 @@ PROGNOSIS_HORIZON = 5         # the read-time trend reads this many values
 # upset (English regardless of the user's language — that is the point:
 # the signal is language-agnostic by construction). A turn's score is the
 # max cosine over the family, clamped to [0, 1]; an unrelated turn reads
-# ~0.1-0.3 (the MiniLM floor), which stays under the lane tier.
+# ~0.1-0.3 (the MiniLM floor); with the lane tier at 0.20 the very top of
+# that floor (0.2-0.3) can light the entry — the accepted trade (2026-12-17):
+# a mildly-irritated session stays visible, only strong glitch (0.65) and the
+# upset-turn counter (0.30) are untouched.
 UPSET_PHRASES: tuple[str, ...] = (
     # D1: the LLM's reasoning narrates the user's mood in calm
     # third-person English — the semantic half of the family.
