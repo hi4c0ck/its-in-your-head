@@ -70,6 +70,56 @@ MANIFEST_PATH = ROOT / "onnx" / "manifest.json"
 PM_ENV_NAME = "its-in-your-head-onnx"
 PLUGIN_ID = "its-in-your-head"
 DEFAULT_TIMEOUT_S = 60.0
+
+
+# --- Owner-role gate (2026-12-17, A-cutover key primitive) ----------------
+# The ONNX worker is a KILL_ON_CLOSE job member of its OWNER. The shared
+# multiplex gateway churns pid on every restart/park, so a gateway-owned
+# worker is reaped + respawned every cycle ("owner superseded" flap) and its
+# untracked re-exec child (the real model runtime) stacks. The isolated
+# plugin host child is the stable owner.
+#
+# This primitive only CLASSIFIES the process; it does NOT yet gate the spawn
+# (wiring it into get_shared_client is the destructive A switch, which also
+# needs the isolated child to carry Tier-1 perception). Undetermined roles
+# default to OWN (= current behaviour), so the gate is inert-safe until the
+# A switch is explicitly wired.
+def _process_role() -> str:
+    """Classify the owning process: 'host-child' | 'gateway' | 'direct'.
+
+    Signals (checked in order, all best-effort, never raises):
+      * argv names the isolated ``hermes_cli.plugin_host_child`` module ->
+        'host-child' (the stable ONNX owner).
+      * the shared multiplex gateway host (``hermes_cli.main`` run as
+        ``gateway run``) -> 'gateway' (must NOT own the worker).
+      * anything else (direct CLI, doctor, tests, top-level repo) -> 'direct'.
+    """
+    try:
+        argv = [str(a) for a in (getattr(sys, "argv", None) or [])]
+        argv0 = argv[0].lower() if argv else ""
+        if "plugin_host_child" in argv0:
+            return "host-child"
+        if "plugin_host_child" in " ".join(argv):
+            return "host-child"
+        if "gateway" in argv and "run" in argv:
+            # `hermes_cli.main ... gateway run` (the multiplex host).
+            return "gateway"
+    except Exception:
+        pass
+    return "direct"
+
+
+def _should_own_onnx() -> bool:
+    """Whether THIS process may spawn/own the shared ONNX worker.
+
+    True for the isolated host child (the stable owner) and for direct use
+    (CLI/doctor/tests). False ONLY for the shared multiplex gateway, whose
+    pid churns and would flap the worker at every restart. Undetermined
+    roles default to True (current behaviour) so the gate is inert-safe.
+    """
+    return _process_role() != "gateway"
+
+
 # G6 (2026-12-14): a failed spawn must not be retried from scratch on
 # EVERY encode (PM lookup + model sha256 + reap/sweep + a ping that
 # blocked the caller up to the full 60 s). Degrade with a bounded
