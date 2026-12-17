@@ -59,16 +59,18 @@ destructive switch: **ready to execute on owner go, needs restart-all to verify*
    (see 1): when the owner flips `perception.onnx_owner_gate` ON, the gateway
    role no longer Popen's; host-child/direct spawn as today but should record
    the **real** worker pid (see 3) + the **stable** owner.
-3. `perception/worker_client.py :: _spawn` / `_record_worker` — track the real
-   model runtime, not the launcher:
-   - After `Popen`, resolve the actual model-loading child (the re-exec'd
-     grandchild / the child whose image is the onnx venv python and whose
-     RSS grows) and record **that** pid in the registry + point the watchdog
-     + job membership at it. (Fallback: keep the Popen'd pid if the re-exec
-     cannot be detected — never record a dead pid.)
-   - Belt: job membership + watchdog must target the real worker so a hard
-     kill of the owner still reaps the 770 MB model process, not just the
-     3 MB launcher.
+3. `perception/worker_client.py :: _spawn` / `_record_worker` — **SHIPPED:**
+   track the real model runtime, not the launcher:
+   - `_detect_model_child(launcher_pid, interpreter)` resolves the re-exec'd
+     model child (the live onnx-venv worker pid that is not the Popen'd
+     launcher; single-candidate only, ambiguous -> None, never raises).
+   - `_record_worker(model_dir, worker_pid, model_pid=None)` tags the model
+     child on the SAME registry entry (a `model_pid` field), so the sweep
+     protects it and the reaper terminates it alongside the launcher.
+   - `_spawn()` detects the child after the ping (model loaded) and rewrites
+     the entry with `model_pid`. Sweep + reaper both now read `model_pid`.
+   - Belt: job membership (inherited) still hard-kills launcher + model child
+     on owner death; the reaper/sweep now cover the tagged child too.
 4. `__init__.py :: register(ctx)` + `metrics.start_worker()` + engine hooks —
    **the big functional move (owner's coding session):** make the **isolated
    host child** run the live perception (on_events / encode), not the gateway.
@@ -102,10 +104,13 @@ destructive switch: **ready to execute on owner go, needs restart-all to verify*
 1. [x] Ship inert-safe role primitive + tests.
 2. [x] Ship the owner-gate switch + C4 key + engine live-follow + 4 gate
    tests (gated OFF by default = no behaviour change).
-3. [ ] Track the real model worker (registry + watchdog + job membership).
+3. [x] Track the real model worker: `_detect_model_child` + `model_pid`
+   registry tag; sweep protects + reaper terminates the tagged child.
+   (tests: test_onnx_real_worker_tracking.py, 10 green.)
 4. [ ] Move live perception (metrics worker + on_events) to the isolated
    host child; gateway degrades to Tier-0. Reconcile home-pin data-root.
-5. [ ] Churn-tolerant reaper.
+5. [ ] Churn-tolerant reaper (secondary polish; the stable-owner gate is the
+   primary churn fix).
 6. [ ] `pytest` green; owner flips `perception.onnx_owner_gate` true.
 7. **Owner runs `restart-all`** → verify the live checklist below.
 

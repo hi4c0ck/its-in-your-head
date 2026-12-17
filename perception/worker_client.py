@@ -509,10 +509,14 @@ def _sweep_unregistered_workers(model_dir, keep_pid=None, interpreter=None) -> l
             data = json.loads(f.read_text())
             owner = int(data.get("owner_pid", 0))
             wpid = int(data.get("worker_pid", 0))
+            mpid = int(data.get("model_pid", 0))
         except Exception:
             continue
-        if wpid and _pid_alive(owner):
-            protected.add(wpid)
+        if _pid_alive(owner):
+            if wpid:
+                protected.add(wpid)
+            if mpid:
+                protected.add(mpid)  # the re-exec'd model child (real worker)
     live = _live_worker_pids(interpreter)
     for _p in list(_sweep_seen):
         if _p not in live:
@@ -652,6 +656,7 @@ def _reap_stale_workers(model_dir, current_pid=None) -> None:
             owner = int(data.get("owner_pid", f.stem if legacy else 0))
             wpid = int(data.get("worker_pid",
                                 f.stem[len(_WORKER_ENTRY_PREFIX):] if not legacy else 0))
+            mpid = int(data.get("model_pid", 0))
         except Exception:
             try:
                 f.unlink()  # corrupt/unreadable entry: safe to drop
@@ -663,12 +668,16 @@ def _reap_stale_workers(model_dir, current_pid=None) -> None:
                             and wpid and wpid != current_pid)
         if not owner_gone and not prior_same_owner:
             continue  # live owner, still-current generation -> keep
-        if wpid and wpid != self_pid and _pid_alive(wpid) \
-                and _proc_is_our_worker(wpid):
-            _terminate_pid(wpid)
+        reaped = []
+        for _t in (wpid, mpid):
+            if _t and _t != self_pid and _pid_alive(_t) \
+                    and _proc_is_our_worker(_t):
+                _terminate_pid(_t)
+                reaped.append(_t)
+        if reaped:
             logger.info(
-                "its-in-your-head: reaped ONNX worker pid %d "
-                "(owner %d %s)", wpid, owner,
+                "its-in-your-head: reaped ONNX worker pid %s "
+                "(owner %d %s)", reaped, owner,
                 "gone" if owner_gone else "superseded")
         try:
             f.unlink()
@@ -676,7 +685,33 @@ def _reap_stale_workers(model_dir, current_pid=None) -> None:
             pass
 
 
-def _record_worker(model_dir, worker_pid: int) -> None:
+def _detect_model_child(launcher_pid: int, interpreter=None) -> int | None:
+    """The re-exec'd model child of the Popen'd launcher, or None.
+
+    The ONNX venv launcher may be a thin stub that re-execs the real
+    interpreter (a ~3 MB launcher -> a ~770 MB model runtime). Both run the
+    same venv image, so ``_live_worker_pids(interpreter)`` returns
+    {launcher, model}. The model child is the live worker pid that is NOT
+    the Popen'd launcher (nor this process). Tagging THAT pid in the
+    registry is what makes the sweep / reaper manage the process that
+    actually holds the model, so an untracked model child can no longer
+    stack. Ambiguous (multiple peers of this venv — a split-brain) or
+    undetectable -> None; the caller then keeps the launcher pid. Never
+    raises.
+    """
+    if not launcher_pid:
+        return None
+    try:
+        live = _live_worker_pids(interpreter)
+        others = [p for p in live if p != launcher_pid and p != os.getpid()]
+        if len(others) == 1:
+            return others[0]
+        return None  # none (no re-exec) or ambiguous (peer present)
+    except Exception:
+        return None
+
+
+def _record_worker(model_dir, worker_pid: int, model_pid: int | None = None) -> None:
     """Register the CURRENT worker by its own pid (generation key).
 
     The filename is the worker pid, not the owner pid, so N generations from
@@ -686,11 +721,17 @@ def _record_worker(model_dir, worker_pid: int) -> None:
     if reg is None:
         return
     f = reg / "{}{}.json".format(_WORKER_ENTRY_PREFIX, int(worker_pid))
+    entry = {"worker_pid": int(worker_pid),
+             "owner_pid": int(os.getpid()),
+             "token": uuid.uuid4().hex,
+             "ts": time.time()}
+    # Real-worker tracking: the re-exec'd model child (if detected) is tagged
+    # on the SAME entry so the sweep / reaper manage the process that actually
+    # holds the ~770 MB model, not just the ~3 MB launcher.
+    if model_pid and int(model_pid) != int(worker_pid):
+        entry["model_pid"] = int(model_pid)
     try:
-        f.write_text(json.dumps({"worker_pid": int(worker_pid),
-                                 "owner_pid": int(os.getpid()),
-                                 "token": uuid.uuid4().hex,
-                                 "ts": time.time()}))
+        f.write_text(json.dumps(entry))
     except Exception:
         pass
 
@@ -1044,6 +1085,10 @@ class OnnxWorkerClient:
         self._degraded_at = 0.0
         self._last_failure: Tier1Failure | None = None
         self._ping: dict | None = None
+        # Real-worker tracking: the re-exec'd model child (the process that
+        # actually holds the ~770 MB model), distinct from the Popen'd
+        # launcher (~3 MB). None when undetectable (the launcher pid carries).
+        self._model_pid: int | None = None
         # Bounded transition logging (2026-12-16 silent-flip incident: a live
         # tier-1 -> tier-0 flip left ZERO log lines because the protocol-error
         # path and the first-restart path were silent by design). These
@@ -1171,8 +1216,17 @@ class OnnxWorkerClient:
             raise Tier1Failure("protocol-error", f"ping not ok: {resp}")
         self._ping = resp
         self._degraded = False
-        logger.info("its-in-your-head: ONNX worker spawned pid=%s model_dir=%s",
-                    self._proc.pid, self.model_dir)
+        # Real-worker tracking: the model is loaded now (ping ok), so the
+        # re-exec'd model child — if any — is live. Detect it and tag it on
+        # the registry entry so the sweep / reaper manage the ~770 MB model
+        # process, not just the ~3 MB launcher. None-safe: when there is no
+        # re-exec the launcher pid carries and nothing is tagged.
+        self._model_pid = _detect_model_child(self._proc.pid, interp)
+        if self._model_pid:
+            _record_worker(self.model_dir, self._proc.pid,
+                           model_pid=self._model_pid)
+        logger.info("its-in-your-head: ONNX worker spawned pid=%s model_child=%s model_dir=%s",
+                    self._proc.pid, self._model_pid, self.model_dir)
 
     def _drain_stderr(self) -> None:
         """Keep the stderr pipe drained; retain the tail for failure logs."""
