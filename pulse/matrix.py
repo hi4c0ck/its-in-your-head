@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import time
 
-from .prototypes import cosine, strongest_similarity
+from .prototypes import cosine, strongest_similarity, strongest_similarity_indep
 from .momentum import surge_values, empty_momentum
 from .velocity import PULSE_VELOCITY_WINDOW_S
 
@@ -73,6 +73,25 @@ PULSE_TOP_NEED = 4
 # the "high bar" a capsule must clear to count as sustained evidence.
 PULSE_HIGH_BAR_FRAC = 0.5
 
+# (A) self-echo guard + (B) robust signal for the good/friction bubble
+# channels.  A capsule's own just-stored success is a literal member of its
+# tool's bank (the Resembly fix moved banks into the prompt domain), so a
+# raw peak-vs-own-bank read is a tautology: it scores 1.0 for every tool that
+# has a bank ("the wall of ones").  Two fixes, owner-directed:
+#   PULSE_ECHO_GUARD -- a capsule's per-bank similarity EXCLUDES its own echo
+#     (bank entries within this cosine of the capsule's vector are not
+#     independent evidence).  0.999 = only the literal self / exact-duplicate
+#     prompt is dropped; a genuinely similar-but-different prompt
+#     (0.95-0.99) still counts as real independent evidence.
+#   PULSE_SIGNAL_K   -- the channel base signal is the K-th largest INDEPENDENT
+#     capsule match, not the raw max.  k=2: a single self/stray high capsule
+#     no longer pins the tool; a SUSTAINED reading (>=2 independent capsules)
+#     still rises.  When fewer than K sims exist the k-th falls back to the
+#     largest available (a lone capsule is the honest reading, just not
+#     "sustained").
+PULSE_ECHO_GUARD = 0.999
+PULSE_SIGNAL_K = 2
+
 # 2026-12-16: NOW-snapshot cap on channel evidence (doc pin: "PULSE owns the
 # NOW snapshot" — activity + similarity + freshness + momentum). A capsule
 # counts for the good / user-friction / objective channels only while it
@@ -111,27 +130,40 @@ def _capsule_sims(capsules, bank) -> list:
             vector = capsule.get("relevance_vector") or capsule.get("vector")
         if not vector:
             continue
-        sim = strongest_similarity(vector, bank)
+        sim = strongest_similarity_indep(vector, bank, PULSE_ECHO_GUARD)
         if sim is not None:
             sims.append(max(0.0, sim))
     return sims
 
 
-def _channel_value(sims: list, threshold: float) -> float:
-    """Lane value (0..1) from the per-capsule similarity list.
+def _kth_largest(vals, k: int) -> float | None:
+    """The K-th largest value (1-indexed); falls back to the largest when
+    fewer than K values exist.  None when the list is empty."""
+    if not vals:
+        return None
+    ordered = sorted(vals, reverse=True)
+    return ordered[min(k, len(ordered)) - 1]
 
-    Low-mid bubbles follow the PEAK (a single signal responds quickly,
-    holding the fitted anchors: thr-crossed -> 1, 0.50 -> ~1.6,
-    0.65 -> ~3.7). The top tier above PULSE_SINGLE_CAP only opens as the
-    SUSTAINED high-bar count grows: a lone strong capsule caps the value at
-    PULSE_SINGLE_CAP bubbles, and each further high capsule (up to
-    PULSE_TOP_NEED) raises the ceiling toward the maximum. So 8-12 bubbles
-    need the channel genuinely cranked, not a one-off spike.
+
+def _channel_value(sims: list, threshold: float) -> float:
+    """Lane value (0..1) from the per-capsule INDEPENDENT similarity list.
+
+    The low-mid signal is the K-th largest similarity (K = PULSE_SIGNAL_K,
+    echo-free from _capsule_sims), holding the fitted anchors (thr-crossed
+    -> 1, 0.50 -> ~1.6, 0.65 -> ~3.7) but no longer pinned by a lone self/
+    stray high capsule: k=2 requires a SUSTAINED reading (>=2 independent
+    capsules) to rise, while a single capsule falls back to its own value
+    (the honest lone reading, just not "sustained"). The top tier above
+    PULSE_SINGLE_CAP still opens only as the SUSTAINED high-bar count grows:
+    a lone strong capsule caps the value at PULSE_SINGLE_CAP bubbles, and
+    each further high capsule (up to PULSE_TOP_NEED) raises the ceiling
+    toward the maximum. So 8-12 bubbles need the channel genuinely cranked,
+    not a one-off spike.
     """
     if not sims:
         return 0.0
-    peak = max(sims)
-    if peak < threshold:
+    peak = _kth_largest(sims, PULSE_SIGNAL_K)
+    if peak is None or peak < threshold:
         return 0.0
     base = _score_to_bubbles(peak, threshold)
     high_bar = float(threshold) + PULSE_HIGH_BAR_FRAC * (1.0 - float(threshold))
@@ -631,17 +663,19 @@ def build_lanes(registry, prototypes, session_state=None,
         # that as 0.00 in the pane is a fabricated value. Keep None so the
         # tooltip says "no evidence" and the rank sinks below measured cells.
         # 2026-12-15: values are the perceptual channel curve of the
-        # per-capsule similarities (peak drives the low-mid; the sustained
-        # high-bar count gates the top tier 8-12). Good and user-friction
-        # each read their own channel; good = inverted logic (higher
-        # similarity = more progress bubbles). Honest absence preserved:
-        # None when the tool has no bank or no capsules to score.
-        good_value = (_channel_value(
-            _capsule_sims(evidence, good_scored), thr["good"])
-            if (good_scored and evidence) else None)
-        user_hint = (_channel_value(
-            _capsule_sims(evidence, user_scored), thr["friction"])
-            if (user_scored and evidence) else None)
+        # per-capsule INDEPENDENT similarities (K-th largest drives the
+        # low-mid, echo-free; the sustained high-bar count gates the top
+        # tier 8-12). Good and user-friction each read their own channel;
+        # good = inverted logic (higher similarity = more progress bubbles).
+        # HONEST ABSENCE preserved: None when the tool has no bank, no
+        # capsules to score, or the evidence window is all self-echo (no
+        # independent match) — never a fabricated 0.00.
+        good_sims = _capsule_sims(evidence, good_scored)
+        good_value = (_channel_value(good_sims, thr["good"])
+                      if good_sims else None)
+        user_sims = _capsule_sims(evidence, user_scored)
+        user_hint = (_channel_value(user_sims, thr["friction"])
+                     if user_sims else None)
         good.append({
             "tool_id": tid, "tool_name": tool, "rank": 0,
             "value": good_value, "threshold": thr["good"],
@@ -678,11 +712,11 @@ def build_lanes(registry, prototypes, session_state=None,
         # perceptual curve as the user channel, but capped at
         # PULSE_OBJ_HINT_CAP (3.6 bubbles) so a thin system-detected signal
         # can never out-read real user anger.
-        obj_acc = (_channel_value(
-            _capsule_sims(evidence, obj_scored), thr["friction"])
-            if (obj_scored and evidence) else None)
+        obj_sims = _capsule_sims(evidence, obj_scored)
+        obj_acc = (_channel_value(obj_sims, thr["friction"])
+                   if obj_sims else None)
         obj_hint = (round(min(obj_acc, PULSE_OBJ_HINT_CAP), 4)
-                    if (obj_scored and evidence and obj_acc is not None)
+                    if (obj_acc is not None)
                     else None)
         friction_value = user_hint
         friction.append({

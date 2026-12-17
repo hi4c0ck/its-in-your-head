@@ -79,6 +79,12 @@ def _lane_entries(entries, limit=4):
             "state": e.get("state"),
             "momentum": e.get("momentum"),
             "label": e.get("label"),
+            # 2026-12-17 (A+B echo-free): the EVIDENCE the lane read from,
+            # surfaced so a regression guard can check "did feedback actually
+            # reach the bank" (evidence_source == "good_prototypes")
+            # independently of the (now echo-free) value.
+            "evidence_source": e.get("evidence_source"),
+            "support_count": (e.get("support") or {}).get("count"),
         })
     return out
 

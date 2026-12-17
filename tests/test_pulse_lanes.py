@@ -69,6 +69,22 @@ def _row(tool, tid, started=1, completed=1, errors=0, last=100.0):
             "first_seen": 0.0, "last_seen": last}
 
 
+# (A)+(B) echo-free fixtures (2026-12-17).  The good/friction bubble channel
+# now EXCLUDES a capsule's own echo (bank entries within PULSE_ECHO_GUARD
+# 0.999 of the capsule's vector) and reads the K-th largest INDEPENDENT match,
+# so a capsule whose vector is IDENTICAL to a bank entry (cos 1.0 -- the
+# "wall of ones" tautology) scores as honest absence, not 1.0.  Fixtures
+# therefore pair a bank on an axis with a "match" capsule that is HIGH but
+# INDEPENDENT: unit vectors at cos 0.96 to the bank axis (< 0.999 echo guard,
+# > threshold).  A capsule identical to its bank entry is the OLD broken
+# behavior these tests must no longer encode.
+BANK_X = [1.0, 0.0]        # good bank axis
+BANK_Y = [0.0, 1.0]        # friction bank axis
+MATCH = [0.96, 0.28]       # unit; cos(MATCH, BANK_X) == 0.96 (independent)
+MATCH_F = [0.28, 0.96]     # unit; cos(MATCH_F, BANK_Y) == 0.96 (independent)
+MATCH_SIM = 0.96           # the independent similarity the fixtures produce
+
+
 # --- independent first-place + all-eligible ---------------------------------
 
 def test_each_lane_ranks_independently():
@@ -225,22 +241,22 @@ def test_good_friction_value_is_perceptual_curve():
     })
     now = 1_000_000.0
 
-    # ONE call matching the good bank (peak cos 1.0, only 1 high capsule):
-    # the top tier is NOT open, so it caps below the maximum.
+    # ONE independent high call (cos 0.96, a single capsule): the top tier is
+    # NOT open, so it caps below the maximum.
     one = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                       capsules_by_tool={"browser": [
-                          {"vector": [1.0, 0.0], "ts": now}]}, now=now)
+                          {"vector": MATCH, "ts": now}]}, now=now)
     g1 = next(e for e in one["good"] if e["tool_name"] == "browser")
-    assert g1["value"] == _channel_value([1.0], 0.6)
-    # SUSTAINED (5 matching calls) opens the top tier to the maximum.
+    assert g1["value"] == _channel_value([MATCH_SIM], 0.6)
+    # SUSTAINED (5 independent high calls) opens the top tier.
     five = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                        capsules_by_tool={"browser": [
-                           {"vector": [1.0, 0.0], "ts": now} for _ in range(5)]},
+                           {"vector": MATCH, "ts": now} for _ in range(5)]},
                        now=now)
     g5 = next(e for e in five["good"] if e["tool_name"] == "browser")
-    assert g5["value"] == _channel_value([1.0] * 5, 0.6) == 1.0
+    assert g5["value"] == _channel_value([MATCH_SIM] * 5, 0.6)
     assert g5["value"] > g1["value"]                # sustained beats a spike
-    assert g5["similarity"] == 1.0                  # preserved sub-field
+    assert g5["similarity"] == 1.0                  # goal-vs-bank sub-field
 
     # Quality gate: no labeled good bank -> no reading at all (None).
     empty = build_lanes(
@@ -251,17 +267,17 @@ def test_good_friction_value_is_perceptual_curve():
         now=now)
     assert empty["good"][0]["value"] is None
 
-    # Non-similar calls read 0.0 for GOOD (sim 0.0 < 0.6) ...
+    # Calls that do NOT match the GOOD bank (cos 0.28 < 0.6) read 0.0 for
+    # GOOD ... but the SAME calls match the FRICTION bank (cos 0.96,
+    # independent), so FRICTION reads the sustained curve (thr 0.40).
     dissim = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                          capsules_by_tool={
-                             "browser": [{"vector": [0.0, 1.0], "ts": now}
+                             "browser": [{"vector": MATCH_F, "ts": now}
                                          for _ in range(5)]},
                          now=now)
     assert dissim["good"][0]["value"] == 0.0
-    # ... but the SAME calls match the friction bank, so FRICTION reads the
-    # sustained curve (thr 0.40).
     fr = dissim["friction"][0]
-    assert fr["value"] == _channel_value([1.0] * 5, 0.4)
+    assert fr["value"] == _channel_value([MATCH_SIM] * 5, 0.4)
     assert fr["similarity"] is not None  # objective/user sim sub-field kept
 
 
@@ -276,16 +292,16 @@ def test_value_decoupled_from_confidence():
 
     now = 1_000_000.0
 
-    # Thin GOOD bank (1 sample -> confidence 1/3) + 8 matching capsules:
-    # the value is the FULL channel at peak similarity (sustained, 1.0),
-    # NOT capped by the thin confidence -- value != confidence.
-    thin = _FakeProtos({"browser": {"good": [[1.0, 0.0]], "friction": [],
+    # Thin GOOD bank (1 sample -> confidence 1/3) + 8 independent high
+    # capsules: the value is the FULL channel at the sustained independent
+    # similarity, NOT capped by the thin confidence -- value != confidence.
+    thin = _FakeProtos({"browser": {"good": [BANK_X], "friction": [],
                                     "objective_friction": []}})
-    fresh = [{"vector": [1.0, 0.0], "ts": now} for _ in range(8)]
+    fresh = [{"vector": MATCH, "ts": now} for _ in range(8)]
     g = build_lanes(reg, thin, goal_vector=[1.0, 0.0],
                     capsules_by_tool={"browser": fresh}, now=now)["good"][0]
-    assert abs(g["value"] - _channel_value([1.0] * 8, 0.6)) < 1e-3  # full
-    assert g["value"] == 1.0                       # 8 sustained high capsules
+    assert abs(g["value"] - _channel_value([MATCH_SIM] * 8, 0.6)) < 1e-3
+    assert g["value"] >= 0.8                    # 8 sustained high capsules
     assert g["level"] == "strong"
     assert g["support"]["count"] == 1
     assert abs(g["support"]["ratio"] - 1.0 / 3.0) < 1e-3  # confidence, separate
@@ -301,8 +317,8 @@ def test_value_decoupled_from_confidence():
     # absent (None, not a fabricated 0.00), while the capped objective_hint
     # < 0.4 (never 'strong') is reported on its own.
     obj_only = _FakeProtos({"browser": {"good": [], "friction": [],
-                                        "objective_friction": [[0.0, 1.0]] * 3}})
-    ocaps = [{"vector": [0.0, 1.0]} for _ in range(8)]
+                                        "objective_friction": [BANK_Y] * 3}})
+    ocaps = [{"vector": MATCH_F} for _ in range(8)]
     f = build_lanes(reg, obj_only, goal_vector=[1.0, 0.0],
                     capsules_by_tool={"browser": ocaps})["friction"][0]
     assert f["value"] is None                           # no user measurement
@@ -327,16 +343,18 @@ def test_good_friction_values_are_continuous_no_jumps():
                     "objective_friction": []}})
     now = 1_000_000.0
 
-    def value_single(sim):
-        # One capsule at `sim` (nothing else): sustained count stays at 0,
-        # so the value is the pure PEAK curve, smooth in similarity.
-        caps = [{"vector": [sim, max(0.0, 1.0 - sim)], "ts": now}]
+    def value_single(c):
+        # One capsule whose UNIT vector sits at cos `c` to the good bank axis
+        # [1,0] (independent when c <= PULSE_ECHO_GUARD 0.999).  Nothing else,
+        # so the sustained high-bar count stays at 0: the value is the pure
+        # curve, smooth in similarity.
+        caps = [{"vector": [c, math.sqrt(max(0.0, 1.0 - c * c))], "ts": now}]
         lanes = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                             capsules_by_tool={"browser": caps}, now=now)
         return next(e for e in lanes["good"]
                     if e["tool_name"] == "browser")["value"]
 
-    # Smooth low-mid sweep 0.61 -> 0.75 (stays under the 0.80 high bar for
+    # Smooth low-mid sweep 0.61 -> 0.73 (stays under the 0.80 high bar for
     # thr 0.60, so no sustained step intervenes): monotone, and the moves are
     # the curve's own slope -- bounded far below a full-capsule cliff.
     sims = [0.61 + i * 0.03 for i in range(5)]
@@ -344,19 +362,20 @@ def test_good_friction_values_are_continuous_no_jumps():
     assert all(b >= a for a, b in zip(vals, vals[1:])), vals
     assert max(b - a for a, b in zip(vals, vals[1:])) < 0.12, vals
 
-    # Top-tier gating: a lone strong capsule caps below the max ...
-    lone = value_single(1.0)
+    # Top-tier gating: a lone independent high capsule caps below the max ...
+    lone = value_single(MATCH_SIM)           # single high capsule (cos 0.96)
     assert lone < 1.0                       # single spike cannot reach full
-    # ... and sustained high capsules open it to the maximum.
+    # ... and SUSTAINED independent high capsules open it higher (but, with
+    # the self-echo excluded, never to the literal 1.0 wall).
     sustained = build_lanes(
         reg, protos, goal_vector=[1.0, 0.0],
-        capsules_by_tool={"browser": [{"vector": [1.0, 0.0], "ts": now}
+        capsules_by_tool={"browser": [{"vector": MATCH, "ts": now}
                                        for _ in range(5)]},
         now=now)
     full = next(e for e in sustained["good"]
                 if e["tool_name"] == "browser")["value"]
-    assert full == 1.0
     assert full > lone
+    assert full < 1.0                       # echo excluded: no 1.0 wall
 
 
 def test_good_and_friction_read_independent_curves():
@@ -368,30 +387,31 @@ def test_good_and_friction_read_independent_curves():
     from pulse.matrix import _channel_value
     now = 1_000_000.0
 
-    # Same vector in both banks (8 sustained capsules): the value drives
-    # both lanes full, independently -- their sum may exceed 1.0.
+    # Same vector in both banks (8 sustained independent capsules): the
+    # value drives both lanes to their sustained independent reading,
+    # independently -- their sum may exceed 1.0.
     both = _FakeProtos({
-        "browser": {"good": [[1.0, 0.0]] * 3,
-                    "friction": [[1.0, 0.0]] * 3,
+        "browser": {"good": [BANK_X] * 3,
+                    "friction": [BANK_X] * 3,
                     "objective_friction": []}})
-    caps = [{"vector": [1.0, 0.0], "ts": now} for _ in range(8)]
+    caps = [{"vector": MATCH, "ts": now} for _ in range(8)]
     lanes = build_lanes(reg, both, goal_vector=[1.0, 0.0],
                         capsules_by_tool={"browser": caps}, now=now)
     g = next(e for e in lanes["good"] if e["tool_name"] == "browser")["value"]
     f = next(e for e in lanes["friction"] if e["tool_name"] == "browser")["value"]
-    assert g == _channel_value([1.0] * 8, 0.6)     # full good, sustained
-    assert f == _channel_value([1.0] * 8, 0.4)     # full friction, independent
+    assert g == _channel_value([MATCH_SIM] * 8, 0.6)    # sustained good
+    assert f == _channel_value([MATCH_SIM] * 8, 0.4)    # friction, independent
 
     # A tool with ONLY good evidence (no friction bank) reads full good and
     # an HONEST ABSENCE (None) for friction -- not a fabricated 0.00.
     good_only = _FakeProtos({
-        "browser": {"good": [[1.0, 0.0]] * 3, "friction": [],
+        "browser": {"good": [BANK_X] * 3, "friction": [],
                     "objective_friction": []}})
     lanes2 = build_lanes(reg, good_only, goal_vector=[1.0, 0.0],
                          capsules_by_tool={"browser": caps}, now=now)
     g2 = next(e for e in lanes2["good"] if e["tool_name"] == "browser")["value"]
     f2 = next(e for e in lanes2["friction"] if e["tool_name"] == "browser")["value"]
-    assert g2 == _channel_value([1.0] * 8, 0.6)
+    assert g2 == _channel_value([MATCH_SIM] * 8, 0.6)
     assert f2 is None
 
 
@@ -597,25 +617,25 @@ def test_channel_evidence_now_cap():
     from pulse.matrix import _channel_value, PULSE_CHANNEL_EVIDENCE_MAX_AGE_S
     now = 1_000_000.0
     stale_age = PULSE_CHANNEL_EVIDENCE_MAX_AGE_S + 3600
-    stale = [{"vector": [1.0, 0.0], "ts": now - stale_age}
+    stale = [{"vector": MATCH, "ts": now - stale_age}
              for _ in range(5)]
     # All stale -> no NOW evidence -> honest absence, the lane goes out.
     gone = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                        capsules_by_tool={"browser": stale}, now=now)
     assert gone["good"][0]["value"] is None
-    # Fresh sustained burst -> top tier open exactly as before the cap.
-    fresh = [{"vector": [1.0, 0.0], "ts": now - 60.0} for _ in range(5)]
+    # Fresh sustained independent burst -> top tier open exactly as before.
+    fresh = [{"vector": MATCH, "ts": now - 60.0} for _ in range(5)]
     live = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                        capsules_by_tool={"browser": fresh}, now=now)
-    assert live["good"][0]["value"] == _channel_value([1.0] * 5, 0.6) == 1.0
+    assert live["good"][0]["value"] == _channel_value([MATCH_SIM] * 5, 0.6)
     # Mixed: stale highs + ONE fresh high -> only the fresh counts
     # (n_high = 1, the single-spike cap applies, top tier stays closed).
     mixed = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
                          capsules_by_tool={"browser": stale + fresh[:1]},
                          now=now)
-    assert mixed["good"][0]["value"] == _channel_value([1.0], 0.6)
+    assert mixed["good"][0]["value"] == _channel_value([MATCH_SIM], 0.6)
     # Lost ts -> kept in evidence, never hidden.
     no_ts = build_lanes(reg, protos, goal_vector=[1.0, 0.0],
-                        capsules_by_tool={"browser": [{"vector": [1.0, 0.0]}]},
+                        capsules_by_tool={"browser": [{"vector": MATCH}]},
                         now=now)
-    assert no_ts["good"][0]["value"] == _channel_value([1.0], 0.6)
+    assert no_ts["good"][0]["value"] == _channel_value([MATCH_SIM], 0.6)

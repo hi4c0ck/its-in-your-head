@@ -65,6 +65,29 @@ def strongest_similarity(vector, bank) -> float | None:
     return max(cosine(vector, proto) for proto in bank)
 
 
+def strongest_similarity_indep(vector, bank, echo_guard: float = 0.999):
+    """Strongest INDEPENDENT cosine to prototypes in ``bank``.
+
+    Bank entries that are the capsule's own echo (cosine > ``echo_guard``
+    to ``vector`` — the very success this call just stored, or a literal
+    duplicate prompt) are excluded: a capsule must not score the evidence
+    it itself produced (a tautology reads 1.0 for every tool that has a
+    bank, which is the "wall of ones" degeneracy, not a reference).
+    Everything below the guard stays — a genuinely similar-but-different
+    prompt (0.95–0.99) is real independent evidence and is kept.
+
+    Returns the strongest independent match, or ``None`` when the bank is
+    empty or holds nothing beyond the capsule's own echo (an honest
+    absence, not 0.0)."""
+    if vector is None or not bank:
+        return None
+    cands = [cosine(vector, proto) for proto in bank]
+    indep = [c for c in cands if c <= echo_guard]
+    if not indep:
+        return None
+    return max(indep)
+
+
 class PrototypeStore:
     def __init__(self, cap: int = DEFAULT_PROTOTYPE_CAP,
                  min_labeled: int = DEFAULT_MIN_LABELED,

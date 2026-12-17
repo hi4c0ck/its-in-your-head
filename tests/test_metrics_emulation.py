@@ -57,8 +57,19 @@ def test_all_three_stories_valid():
 def test_explicit_feedback_drives_good_and_friction_lanes():
     """Regression: feedback association must reach the real prototype banks.
 
-    Before the collector-path fix, GOOD was 100% 0.0 and FRICTION was 0.0
-    except the ~0.3 upset pseudo-entry. Both lanes must carry graded values.
+    Before the collector-path fix, GOOD and FRICTION banks stayed empty and
+    the lanes read a fabricated constant.  The guard is on the EVIDENCE the
+    bank holds, not on a lane value: after labeled calls the good lane reports
+    ``evidence_source == "good_prototypes"`` (a bank that actually contains the
+    feedback), and the friction lane still carries a non-trivial reading (the
+    ~0.3 upset pseudo-entry and/or the user-friction channel).
+
+    2026-12-17 (A+B echo-free): the good lane VALUE no longer self-scores a
+    capsule against its own just-stored success (the "wall of ones").  In the
+    coarse tier-0 harness encoder, distinct prompts are near-orthogonal, so an
+    echo-free good read is 0.0 there (an honest "no independent good
+    territory"), NOT the old saturated 1.0.  We therefore assert the bank is
+    populated (evidence_source) instead of a graded good value.
     """
     run = harness.run_story("friction-recovery", turns=24, seed=3,
                             include_provenance=False)
@@ -68,7 +79,11 @@ def test_explicit_feedback_drives_good_and_friction_lanes():
                 for e in t["pulse"]["lanes"][lane]
                 if isinstance(e.get("value"), (int, float))}
 
-    assert len(values("good")) > 1, values("good")
+    # The real regression: feedback REACHED the good bank.
+    good_sources = {e.get("evidence_source") for t in run["turns"]
+                   for e in t["pulse"]["lanes"]["good"]}
+    assert "good_prototypes" in good_sources, good_sources
+    # The friction lane still carries a non-trivial (non-constant) reading.
     assert len(values("friction")) > 1, values("friction")
     src = (ROOT / "tests" / "metrics_emulation" / "harness.py").read_text(encoding="utf-8")
     assert "eng.on_events(batch)" in src  # engine-side association (immediacy credit)
