@@ -121,16 +121,23 @@ def test_semantic_marker_gate():
         "action:execute tool:terminal arg:command:str")
 
 
-def test_metrics_row_boundary_carries_no_descriptor_text():
-    """The events table has no operation column: descriptor text (and any
-    raw arg value) never rides the metrics persistence boundary."""
+def test_metrics_row_boundary_persits_sanitized_operation_only():
+    """The events table now persists the SANITIZED operation descriptor
+    (C6-derived key/type tags, no raw arg value) so a host-child Tier-1
+    poller can reconstruct the exact descriptor the gateway's in-memory
+    on_events used. The raw value still never rides the persistence
+    boundary."""
     ev = events.tool_start(
         tool_name="terminal", args_chars=30,
         operation=events.sanitize_operation(
             "terminal", {"command": "login --password hunter2"}))
     row = metrics._row_from_event(ev)
+    # The sanitized descriptor IS persisted (for the host-child poller), and
+    # it is the canonical form (never the free-text raw arg value).
+    assert row.get("operation") == ev.get("operation")
+    assert row.get("operation", "").startswith("action:")
+    # ...but no raw arg value leaks anywhere in the row.
     assert "hunter2" not in str(row)
-    assert "operation" not in row
 
 
 # --- capsule path: single policy + hostile passthrough rejection ---------

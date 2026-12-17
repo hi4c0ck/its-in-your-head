@@ -1,7 +1,8 @@
 # ONNX owner A-cutover — host_child owns the Tier-1 worker
 
-Date: 2026-12-17 · status: **mapped + key primitive shipped (inert-safe)** ·
-destructive switch: **ready to execute on owner go, needs restart-all to verify**
+Date: 2026-12-17 · status: **A-cutover shipped, gated OFF by default** ·
+destructive switch: **code complete; owner flips the key + restart-all to
+verify live**
 
 ## Root cause (confirmed, live data 2026-12-17)
 
@@ -90,14 +91,16 @@ destructive switch: **ready to execute on owner go, needs restart-all to verify*
 
 ## Flip procedure (owner)
 
-1. Implement the host_child live-engine (touch point 4) + real-worker tracking
-   (touch point 3) + churn reaper (touch point 5) — the destructive pieces.
+1. ~~Implement the host_child live-engine (touch point 4) + real-worker
+   tracking (touch point 3) + churn reaper (touch point 5)~~ — **DONE**
+   (shipped gated OFF by default; see Sequence 3–6).
 2. POST `/settings` `{ "settings": { "perception.onnx_owner_gate": true } }`
-   (the C4 key now accepted; persisted to the durable store; the engine
-   follows it on the next backend resolve).
+   (the C4 key is accepted; persisted to the durable store; the engine + the
+   host-child poller + the gateway persist-only gate all live-follow it).
 3. Run `restart-all` → verify the live checklist below.
 4. Rollback (if Tier-1 stops populating): POST the key back to `false` +
-   restart-all. The inert primitive + events-cap commits stay (safe).
+   restart-all. The inert primitive + events-cap + A-cutover commits stay
+   (safe; OFF by default).
 
 ## Sequence
 
@@ -107,11 +110,24 @@ destructive switch: **ready to execute on owner go, needs restart-all to verify*
 3. [x] Track the real model worker: `_detect_model_child` + `model_pid`
    registry tag; sweep protects + reaper terminates the tagged child.
    (tests: test_onnx_real_worker_tracking.py, 10 green.)
-4. [ ] Move live perception (metrics worker + on_events) to the isolated
-   host child; gateway degrades to Tier-0. Reconcile home-pin data-root.
-5. [ ] Churn-tolerant reaper (secondary polish; the stable-owner gate is the
-   primary churn fix).
-6. [ ] `pytest` green; owner flips `perception.onnx_owner_gate` true.
+4. [x] **SHIPPED (gated OFF by default):** host-child live engine — the
+   isolated host child now polls the gateway-persisted `events` table and
+   feeds a live engine's `on_events` (Tier-1 via its owned ONNX worker);
+   the shared gateway degrades to PERSIST-only (no double-compute); home pin
+   already resolves the child's data root. New: `perception/poller.py`
+   (`PerceptionPoller` — persisted high-water `id` cursor, skip-history
+   bootstrap, batch-bounded, live-gate-inert, I/O-free start), the
+   `events.operation` column (schema v13; the C6-safe sanitized descriptor so
+   the child reconstructs the gateway's exact descriptor), `metrics`
+   persist-only gate, and the `register()` host-child wiring. Tests:
+   `tests/test_perception_poller.py` (7 green).
+5. [x] **SHIPPED:** churn-tolerant reaper — with the stable-owner gate the
+   gateway's pid churn never enters the registry (the gateway is not the
+   owner), so a live stable owner's current-generation worker survives a
+   reaper run. Locked by
+   `test_reaper_keeps_stable_owner_current_generation`.
+6. [x] `pytest` green (846 passed, 9 skipped). **Remaining: owner flips
+   `perception.onnx_owner_gate` true.**
 7. **Owner runs `restart-all`** → verify the live checklist below.
 
 ## Live verification (owner, after restart-all)

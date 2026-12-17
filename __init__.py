@@ -138,6 +138,39 @@ _on_session_end = collector._on_session_end
 
 
 
+# A-cutover host-child perception poller (single instance per process;
+# register() may run more than once, e.g. a re-register, so it is guarded).
+_poller_holder: dict = {}
+
+
+def _maybe_start_perception_poller() -> None:
+    """Start the Tier-1 perception poller in an isolated host-child process.
+
+    Role-gated to ``host-child`` (the stable ONNX owner); the shared gateway,
+    doctor and direct-CLI paths return without starting anything. The poller
+    thread is I/O-free at start (its first DB touch is deferred to the first
+    tick, honoring the lazy-DB rule). It stays inert until the owner gate is
+    on (see :mod:`perception.poller`), so starting it under the gate-OFF
+    default is a harmless no-op thread.
+    """
+    try:
+        from .perception import worker_client as _wc, poller as _poller
+    except ImportError:
+        from perception import worker_client as _wc, poller as _poller
+    if _wc._process_role() != "host-child":
+        return
+    if _poller_holder.get("instance") is not None:
+        return
+    try:
+        from .storage import database as _db
+    except ImportError:
+        from storage import database as _db
+    engine_mod = _import_engine()
+    inst = _poller.PerceptionPoller(engine_mod, _db.connect)
+    _poller_holder["instance"] = inst
+    inst.start()
+
+
 def register(ctx):
     # Pin the plugin data home deterministically from ctx BEFORE any
     # storage/model resolution can happen. 2026-12-16 split-brain:
@@ -189,4 +222,11 @@ def register(ctx):
     # the first event, NEVER at register() time — doctor runs register() under
     # a temp HERMES_HOME and deletes it (WinError 145 cleanup on Windows).
     metrics.start_worker()
+    # A-cutover live engine: when the owner gate is on, THIS stable isolated
+    # host child owns the ONNX worker and is the Tier-1 perception computer.
+    # It polls the events table (persisted by the shared gateway) and feeds a
+    # live engine. Role-gated (host-child only) + I/O-free (the poller defers
+    # its first DB touch to the first tick, honoring the lazy-DB rule), so the
+    # gateway / doctor / gate-OFF paths are untouched.
+    _maybe_start_perception_poller()
     logger.info("its-in-your-head: observer hooks + metrics worker registered")

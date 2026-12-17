@@ -102,7 +102,8 @@ _COLUMNS = [
     "provider", "api_duration", "finish_reason", "prompt_tokens",
     "completion_tokens", "total_tokens", "status_code", "retry_count",
     "retryable", "error_type", "error_message", "user_chars", "user_message",
-    "sketch", "tool_name", "task_id", "tool_call_id", "duration_ms",
+    "sketch", "tool_name", "task_id", "tool_call_id", "operation",
+    "duration_ms",
     "result_type", "result_chars", "status", "finished", "reasoning_chars",
     "reasoning_deltas", "final_chars",
 ]
@@ -280,6 +281,11 @@ def _row_from_event(ev: dict) -> dict:
         "tool_name": ev.get("tool_name"),
         "task_id": ev.get("task_id"),
         "tool_call_id": ev.get("tool_call_id"),
+        # Derived, C6-safe tool descriptor (key/type tags only — no raw
+        # arg values, see core.events.sanitize_operation). Persisted so a
+        # host-child Tier-1 poller can reconstruct the exact descriptor the
+        # gateway's in-memory on_events used, without re-deriving it.
+        "operation": ev.get("operation"),
         "duration_ms": ev.get("duration_ms"),
         "result_type": ev.get("result_type"),
         "result_chars": _as_int(ev.get("result_chars")),
@@ -412,11 +418,21 @@ def _worker_main() -> None:
                 # stale snapshot. The scrub below stays LAST (embed first,
                 # purge last — the invariant from v0.1.3).
                 if _engine is not None:
+                    # A-cutover (owner gate ON + shared gateway): this gateway
+                    # persists but does NOT feed its engine — the stable host
+                    # child is the Tier-1 computer (perception.poller), so a
+                    # double-feed would compute the same rows twice. Gate OFF
+                    # (default) keeps the current in-process feed.
                     try:
-                        _engine.on_events(batch)
+                        _persist_only = _engine.perception_persist_only()
                     except Exception:
-                        logger.exception(
-                            "its-in-your-head: engine feed failed (state dropped)")
+                        _persist_only = False
+                    if not _persist_only:
+                        try:
+                            _engine.on_events(batch)
+                        except Exception:
+                            logger.exception(
+                                "its-in-your-head: engine feed failed (state dropped)")
                 _flush_tick(len(batch))
         except Exception:
             # Failed-batch policy: report via the error path below and DROP

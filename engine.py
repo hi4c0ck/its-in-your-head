@@ -2310,6 +2310,36 @@ def on_events(batch) -> None:
     get_engine().on_events(batch)
 
 
+def owner_gate_live() -> bool:
+    """Live-follow the ``perception.onnx_owner_gate`` C4 key via the settings
+    provider; inert (False) when no provider is registered. This is the
+    authoritative "who owns the ONNX worker / who computes Tier-1" switch,
+    re-read on every call (TTL-cached in the provider) so a dashboard flip
+    takes effect on the next tick without a restart."""
+    if _live_settings_provider is not None:
+        try:
+            live = _live_settings_provider() or {}
+            return bool(live.get("perception.onnx_owner_gate"))
+        except Exception:
+            return False
+    return False
+
+
+def perception_persist_only() -> bool:
+    """True when THIS process is the shared multiplex gateway AND the live
+    owner gate is on — i.e. the stable host child is the Tier-1 perception
+    computer, so the gateway must PERSIST agent events WITHOUT feeding its
+    engine (the gateway half of the A-cutover; see :mod:`perception.poller`).
+    Inert (False) when the gate is off or the role is not the gateway."""
+    try:
+        from .perception import worker_client as _wc
+    except ImportError:
+        from perception import worker_client as _wc
+    if _wc._process_role() != "gateway":
+        return False
+    return owner_gate_live()
+
+
 def on_tool_start(event: dict) -> dict:
     return get_engine().on_tool_start(event)
 

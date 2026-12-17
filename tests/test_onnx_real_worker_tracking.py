@@ -143,3 +143,30 @@ def test_reaper_kills_model_child(tmp_path, monkeypatch):
     assert L in killed, "launcher reaped on dead owner"
     assert M in killed, "tagged model child reaped on dead owner"
     assert not f.exists(), "stale entry dropped"
+
+
+def test_reaper_keeps_stable_owner_current_generation(tmp_path, monkeypatch):
+    # A-cutover churn-tolerance: with the owner gate on, the ONNX worker is
+    # owned by the STABLE host child, not the churned shared gateway. A
+    # gateway restart therefore never appears in the registry, so a reaper
+    # run by the live stable owner holding its current-generation worker
+    # (launcher + tagged model child) must leave entry + processes intact.
+    model_dir = tmp_path / "model"
+    reg = wc._registry_dir(model_dir)
+    owner, L, M = 123456, 400001, 400002
+    wc._record_worker(model_dir, L, model_pid=M)
+    f = reg / "worker-{}.json".format(L)
+    data = json.loads(f.read_text())
+    data["owner_pid"] = owner  # the live stable owner
+    f.write_text(json.dumps(data))
+
+    # Owner + both worker pids are alive.
+    monkeypatch.setattr(wc, "_pid_alive", lambda pid: pid in (owner, L, M))
+    monkeypatch.setattr(wc, "_proc_is_our_worker", lambda pid: pid in (L, M))
+    killed = []
+    monkeypatch.setattr(
+        wc, "_terminate_pid", lambda pid: (killed.append(pid), True)[1])
+    wc._reap_stale_workers(model_dir, current_pid=L)
+    assert killed == [], (
+        "a live stable owner's current-generation worker must not be killed")
+    assert f.exists(), "the live owner's registry entry must survive"

@@ -56,7 +56,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 
-CURRENT_SCHEMA_VERSION = 12
+CURRENT_SCHEMA_VERSION = 13
 SCHEMA_VERSION = CURRENT_SCHEMA_VERSION  # alias
 # v9 (§8, privacy hardening v0.1.28): one-time legacy scrub that NULLs the
 # raw-text event columns (events.user_message / events.error_message) on any
@@ -91,6 +91,7 @@ _CREATE_EVENTS_TABLE = """CREATE TABLE IF NOT EXISTS events (
     tool_name         TEXT,
     task_id           TEXT,
     tool_call_id      TEXT,
+    operation         TEXT,
     duration_ms       REAL,
     result_type       TEXT,
     result_chars      INTEGER,
@@ -403,6 +404,7 @@ _COLUMN_TYPES = {
     "tool_name": "TEXT",
     "task_id": "TEXT",
     "tool_call_id": "TEXT",
+    "operation": "TEXT",
     "duration_ms": "REAL",
     "result_type": "TEXT",
     "result_chars": "INTEGER",
