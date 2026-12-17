@@ -128,6 +128,11 @@ gone. One model, N clients, clean stop.
 2. Verify `GET /onnx-status` → `state=running`, `session=1`, one daemon pid.
 3. Pane buttons: Stop (`/onnx-control stop`), "ONNX offline" crash indicator
    (`crashed` flag), Reconnect (`/onnx-control reconnect`).
-4. Follow-up (separate, non-blocking): junction per-profile `models/` to the
-   global shared copy to remove the 118 MB disk duplication (RAM is already
-   de-duplicated by the single daemon).
+4. ~~Follow-up (separate, non-blocking): junction per-profile `models/` to the
+   global shared copy to remove the 118 MB disk duplication~~ — **RESOLVED as a
+   non-issue**: `hermes\plugin-data\its-in-your-head` was ALREADY a junction to
+   `profiles\plugin-studio\plugin-data\its-in-your-head` (one physical copy, no
+   duplication to remove). During that de-dup attempt the single model dir was
+   deleted; both variants (int8 + fp32) were re-downloaded byte-exact via the
+   pinned manifest-verified `download_tier1_model` (`onnx-worker/_recover_model.py`),
+   and the daemon E2E re-verified green. No further action.
