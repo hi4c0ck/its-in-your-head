@@ -390,6 +390,62 @@ def test_fstate_roundtrip_reconstructs_block():
     assert block["mood"] == pytest.approx(acc.M, abs=1e-3)
 
 
+def test_hydrate_fstate_seeds_cold_session():
+    # 2026-12-17 (owner: friction "по нулям" after a restart): the dashboard
+    # child re-hydrates the persisted F' mirror into its in-memory session
+    # window, so the friction-lane user entry survives a restart (the READ
+    # side of the D3 handoff; the WRITE side is persist_state).
+    conn = _meta_conn()
+    acc1 = _acc()
+    acc1._session("s1", 100.0)
+    st = acc1._sessions["s1"]
+    acc1._step(st, 1.0)
+    st["upset_turns"] = 1
+    acc1.persist_state(conn, ts=200.0, session_id="s1")
+    # a FRESH process's accumulator (cold) seeds the mirror:
+    acc2 = _acc()
+    acc2.hydrate_fstate(conn, now=201.0)
+    # the id-less payload() finds the seeded session via the active fallback:
+    block = acc2.payload()
+    expect = UpsetAccumulator.f_prime(st["window"])
+    assert block["value"] == pytest.approx(expect, abs=1e-3)
+    assert block["value"] > 0.0
+    assert block["upset_turns"] == 1
+    assert acc2._active == "s1"
+
+
+def test_hydrate_fstate_no_clobber_live():
+    # a session already stepped live in THIS process is its own, newer truth:
+    # hydrate_fstate must not clobber it with the (staler) persisted mirror.
+    conn = _meta_conn()
+    acc = _acc()
+    acc._session("s1", 100.0)
+    st = acc._sessions["s1"]
+    acc._step(st, 1.0)
+    acc.persist_state(conn, ts=200.0, session_id="s1")
+    acc._step(st, 0.0)          # live state now differs from the mirror
+    live = list(st["window"])
+    acc.hydrate_fstate(conn, now=201.0)
+    assert list(st["window"]) == live     # untouched
+
+
+def test_hydrate_fstate_stale_seed_nothing():
+    # a mirror past the TTL cap seeds nothing (no stuck friction after a
+    # long-silent restart):
+    conn = _meta_conn()
+    acc1 = _acc()
+    acc1._session("s1", 100.0)
+    st = acc1._sessions["s1"]
+    acc1._step(st, 1.0)
+    acc1.persist_state(conn, ts=100.0, session_id="s1")
+    acc2 = _acc()
+    stale_now = 100.0 + _upset.FSTATE_MIRROR_TTL_S + 1.0
+    acc2.hydrate_fstate(conn, now=stale_now)
+    block = acc2.payload()
+    assert block["value"] == 0.0
+    assert block["tier"] == 0
+
+
 def test_fstate_ttl_settles_but_mood_survives():
     import collections
     conn = _meta_conn()

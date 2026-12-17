@@ -204,6 +204,7 @@ class UpsetAccumulator:
         # D6: the global slow mood (persists across sessions).
         self.M: float = MOOD_NEUTRAL
         self._mood_hydrated = False
+        self._fstate_hydrated = False
         # True once any _step has integrated M in this process — a
         # stepped (or hydrated) M is the process's own truth; only a
         # never-stepped M may be seeded from the persisted hand-off.
@@ -499,6 +500,65 @@ class UpsetAccumulator:
                     -MOOD_HISTORY_MAX:]
         except Exception:
             logger.exception("its-in-your-head: mood hydrate read failed")
+
+    def hydrate_fstate(self, conn, now: float | None = None) -> None:
+        """One-time restore of the persisted F' mirror (``upset_fstate``)
+        into the in-memory session window — the READ side of the D3
+        cross-process handoff (the WRITE side is :meth:`persist_state`).
+
+        Without it an isolated dashboard process boots with an EMPTY F'
+        accumulator, so the friction-lane user entry never surfaces after
+        a restart even though the mirror holds a live value (the pane's
+        friction reads 0). Fault-isolated: any storage fault keeps the
+        empty window. Seeds ONLY a cold session — if this process already
+        stepped the mirror's session live (its window is non-empty) that
+        is its own newer truth and is never clobbered. A stale mirror
+        (past ``FSTATE_MIRROR_TTL_S``) or an empty/cleared window seeds
+        nothing (no stuck friction). The seed sets ``self._active`` so
+        the id-less :meth:`payload` finds it via the active fallback."""
+        if self._fstate_hydrated or conn is None:
+            return
+        self._fstate_hydrated = True
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (FSTATE_KEY,)
+            ).fetchone()
+        except Exception:
+            logger.exception("its-in-your-head: fstate hydrate read failed")
+            return
+        if not row or not row[0]:
+            return
+        now_ts = float(now) if now is not None else _time.time()
+        try:
+            fs = json.loads(row[0])
+        except Exception:
+            return
+        # A stale mirror never resurrects a stuck friction.
+        if now_ts - float(fs.get("ts") or 0.0) > FSTATE_MIRROR_TTL_S:
+            return
+        window = [float(s) for s in (fs.get("window") or [])]
+        if not window:
+            return
+        sid = str(fs.get("session_id") or "local")
+        st = self._sessions.get(sid)
+        if st is not None and len(st["window"]) > 0:
+            return  # stepped live this process — its own truth
+        st = self._sessions.setdefault(sid, {
+            "window": deque(maxlen=UPSET_WINDOW),
+            "reasoning": {},
+            "tool_by_turn": {},
+            "last_tool": None,
+            "last_turn": None,
+            "last_ts": now_ts,
+            "upset_turns": 0})
+        st["window"].extend(window[-UPSET_WINDOW:])
+        st["upset_turns"] = int(fs.get("upset_turns") or 0)
+        st["last_ts"] = float(fs.get("ts") or now_ts)
+        raw_tool = fs.get("last_tool")
+        if isinstance(raw_tool, str) and raw_tool:
+            st["last_tool"] = raw_tool
+        if self._active is None or self._active not in self._sessions:
+            self._active = sid
 
     def persist_mood(self, conn, ts: float | None = None,
                     session_id: str | None = None) -> None:

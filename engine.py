@@ -1648,6 +1648,11 @@ class Engine:
             return
         try:
             self.upset.hydrate_mood(conn)
+            # The F' mirror (upset_fstate) is the READ side of the D3
+            # handoff: seed the in-memory session window so the
+            # friction-lane user entry survives a restart. One-time,
+            # fault-isolated (never clobbers a session stepped live).
+            self.upset.hydrate_fstate(conn)
         except Exception:
             logger.exception(
                 "its-in-your-head: upset mood hydrate failed")
