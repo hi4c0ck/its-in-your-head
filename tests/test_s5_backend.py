@@ -125,7 +125,7 @@ def test_settings_defaults_shape(tmp_path):
     body = r.json()
     assert "settings" in body and "keys" in body
     assert body["settings"]["adaptation.enabled"] is False
-    assert body["settings"]["observation.retain_days"] == 90
+    assert body["settings"]["observation.retain_days"] == 14
     # desktop walk: nested expansion resolves dotted keys
     assert body["pulse"]["thresholds"]["goal"] == 0.8
     assert set(body["keys"]) == set(body["settings"])
@@ -176,7 +176,7 @@ def test_settings_rejects_mixed_known_and_unknown(tmp_path):
                                   "nope": True})
     assert r.status_code == 400
     # nothing applied on 400
-    assert c.get("/settings").json()["settings"]["observation.retain_days"] == 90
+    assert c.get("/settings").json()["settings"]["observation.retain_days"] == 14
 
 
 def test_settings_accepts_c4_keys_and_persists_via_ctx(tmp_path):

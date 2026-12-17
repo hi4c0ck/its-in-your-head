@@ -58,7 +58,7 @@ logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "its-in-your-head"
 
-MAX_EVENTS = 50_000      # retention cap for the events table (owner default)
+MAX_EVENTS = 5_000       # retention cap for the events table (owner default)
 PRUNE_EVERY = 50         # prune check every N worker batches (active floor)
 # P2.2: time-based prune ceiling so an IDLE worker still ages out expired
 # events. The batch floor alone would never fire with no activity.
@@ -77,7 +77,7 @@ MAX_PROMPT_CHARS = 16384  # incoming prompt analysis-text cap (bounded)
 # C4 `observation.retain_days` setting. The row-count cap (MAX_EVENTS) remains
 # a hard upper bound on top of the age policy. Defaults to the C4 default;
 # set_retain_days() pushes the live configured value into the worker.
-RETAIN_DAYS_DEFAULT = 90
+RETAIN_DAYS_DEFAULT = 14
 _retain_days = RETAIN_DAYS_DEFAULT
 
 

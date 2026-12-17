@@ -42,7 +42,7 @@ from .resemblance import Calibration, DEFAULT_CALIBRATION
 BASE_ALPHA = 0.20
 MAX_STEP = 0.12          # interpreted-track hard per-update cap per dimension
 INITIAL_VALUE = 0.5      # neutral prior per dimension
-DEFAULT_RETAIN_DAYS = 90  # mirrors core/settings.py DEFAULTS; read via C4 key
+DEFAULT_RETAIN_DAYS = 14  # mirrors core/settings.py DEFAULTS; read via C4 key
 
 # --- Session-track (observed) adaptive dynamics (spec §1-4) ---------------- #
 # The observed value V follows a RECOMPUTED target on every observation with

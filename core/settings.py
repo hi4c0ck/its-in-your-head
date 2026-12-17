@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 DEFAULTS = {
     "perception.enabled": True,
     "observation.reasoning": True,
-    "observation.retain_days": 90,
+    "observation.retain_days": 14,
     "pulse.prototype_cap": 8,
     "pulse.min_labeled": 3,
     # Per-category readiness minimums (PULSE Stage 2). None = unset;

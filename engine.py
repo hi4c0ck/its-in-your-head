@@ -121,7 +121,7 @@ class Engine:
             objective_friction_min_samples=s.get(
                 "pulse.objective_friction_min_samples"))
         self.portrait = _portrait_mod.Portrait(
-            retain_days=int(s.get("observation.retain_days", 90)))
+            retain_days=int(s.get("observation.retain_days", 14)))
         self._capsules: dict[str, deque] = {}
         self._history: deque = deque(maxlen=DRIFT_MAX)
         # F2: persisted portrait_history is rehydrated lazily on first
@@ -2261,7 +2261,7 @@ class Engine:
                 objective_friction_min_samples=merged.get(
                     "pulse.objective_friction_min_samples"))
             self.portrait = _portrait_mod.Portrait(
-                retain_days=int(merged.get("observation.retain_days", 90)))
+                retain_days=int(merged.get("observation.retain_days", 14)))
             self._portrait_r_backend = None
 
 
