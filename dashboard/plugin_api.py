@@ -521,6 +521,7 @@ def _settings_defaults():
             "adaptation.rules": [],
             "perception.encoder": "tier-0",
             "perception.onnx_owner_gate": False,
+            "perception.onnx_shared_daemon": False,
             "perception.custom_patterns": [],
             "perception.reinforce": True,
             "perception.reinforce_min_amplification": 0.15,
@@ -2287,4 +2288,57 @@ def reset():
         _plugin_engine().reset_engine()
     except Exception:
         pass  # process view stays stale until restart; DB wipe is the fact
+    return out
+
+
+# ---------------------------------------------------------------------------
+# ONNX daemon control surface (Option S, 2026-12-17). The owner wants to
+# STOP the plugin's activity, see a CRASH indicator when auto-restart fails,
+# and RECONNECT. These two routes back that button:
+#   GET  /onnx-status   -> live shared-daemon state + enabled/crash flags
+#   POST /onnx-control  -> {"action": stop|start|restart|reconnect}
+# They talk to the single WMI-spawned shared ONNX daemon (one model, all
+# profiles) over its named pipe; they never spawn per-profile workers.
+# ---------------------------------------------------------------------------
+@router.get("/onnx-status")
+def onnx_status():
+    try:
+        from ..perception import daemon_spawn
+    except Exception:
+        from perception import daemon_spawn  # type: ignore
+    status = daemon_spawn.daemon_status()
+    enabled = bool(_pane_settings().get("perception.onnx_shared_daemon"))
+    running = status.get("state") == "running"
+    status["shared_daemon_enabled"] = enabled
+    status["pipe"] = daemon_spawn.DAEMON_PIPE_NAME
+    status["idle_exit_min"] = status.get("idle_exit_min", daemon_spawn.DAEMON_IDLE_EXIT_MIN)
+    # Crash indicator: the shared-daemon key is ON and a previous pid is on
+    # record, but the pipe is not answering -> it died and auto-restart did
+    # not bring it back. needs_reconnect: any "enabled but not running" case
+    # the pane can offer a Reconnect button for.
+    status["crashed"] = bool(enabled and not running and status.get("pid"))
+    status["needs_reconnect"] = bool(enabled and not running)
+    return status
+
+
+@router.post("/onnx-control")
+async def onnx_control(request: Request):
+    import asyncio
+    try:
+        from ..perception import daemon_spawn
+    except Exception:
+        from perception import daemon_spawn  # type: ignore
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    action = str(body.get("action") or "status").strip().lower()
+    # start / reconnect / restart may block on the WMI spawn + model load;
+    # run the (blocking) control off the single host-child asyncio loop.
+    try:
+        out = await asyncio.to_thread(daemon_spawn.daemon_control, action)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "action": action,
+                             "state": "error", "error": str(exc)})
+    out["action"] = action
     return out

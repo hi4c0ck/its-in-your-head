@@ -230,6 +230,10 @@ class Engine:
         self._backend = None
         self._backend_name = str(
             s.get("perception.encoder") or _encoder.DEFAULT_BACKEND)
+        # Option S: whether Tier-1 currently routes through the shared ONNX
+        # daemon (vs the legacy per-process stdio worker). Tracked so a live
+        # flip of ``perception.onnx_shared_daemon`` rebuilds the backend.
+        self._use_daemon = bool(s.get("perception.onnx_shared_daemon"))
         # Per-dim portrait r_d is fitted from the labeled fixture once per
         # active backend (never a forced-uniform global knob). None = not yet.
         self._portrait_r_backend = None
@@ -277,6 +281,7 @@ class Engine:
     def _get_backend(self):
         with self._lock:
             name = self._backend_name
+            use_daemon = self._use_daemon
             if self._settings_provider is not None:
                 try:
                     live = self._settings_provider() or {}
@@ -290,11 +295,18 @@ class Engine:
                             bool(live.get("perception.onnx_owner_gate")))
                     except Exception:
                         pass
+                    # Option S (default off): route Tier-1 through the single
+                    # shared ONNX daemon instead of the per-process stdio worker.
+                    use_daemon = bool(live.get("perception.onnx_shared_daemon"))
                 except Exception:
                     name = self._backend_name
-            if name != self._backend_name or self._backend is None:
+            if (name != self._backend_name or self._backend is None
+                    or use_daemon != self._use_daemon):
                 self._backend_name = name
-                self._backend = _encoder.create_backend(None, name)
+                self._use_daemon = use_daemon
+                client = (_worker_client.get_shared_daemon_client()
+                          if use_daemon else None)
+                self._backend = _encoder.create_backend(None, name, client=client)
             return self._backend
 
     # -- PULSE lazy hydration (Stage 1) ------------------------------------ #
@@ -2320,6 +2332,23 @@ def owner_gate_live() -> bool:
         try:
             live = _live_settings_provider() or {}
             return bool(live.get("perception.onnx_owner_gate"))
+        except Exception:
+            return False
+    return False
+
+
+def shared_daemon_live() -> bool:
+    """Live-follow the ``perception.onnx_shared_daemon`` key (Option S, 2026-12-17).
+
+    When ON, Tier-1 embeds go to the single shared ONNX daemon (one process,
+    one model load, WMI-spawned, survives gateway churn) via its named pipe,
+    instead of the legacy per-process stdio worker. Inert-safe: OFF by default
+    and False when no provider is registered. Re-read each call so a dashboard
+    flip takes effect on the next tick."""
+    if _live_settings_provider is not None:
+        try:
+            live = _live_settings_provider() or {}
+            return bool(live.get("perception.onnx_shared_daemon"))
         except Exception:
             return False
     return False

@@ -71,6 +71,10 @@ PM_ENV_NAME = "its-in-your-head-onnx"
 PLUGIN_ID = "its-in-your-head"
 DEFAULT_TIMEOUT_S = 60.0
 
+# Shared ONNX daemon (Option S): the single named pipe every client process
+# connects to. One daemon process, one model load, N clients.
+DAEMON_PIPE_NAME = "iwyh-onnx"
+
 
 # --- Owner-role gate (2026-12-17, A-cutover key primitive) ----------------
 # The ONNX worker is a KILL_ON_CLOSE job member of its OWNER. The shared
@@ -1517,6 +1521,84 @@ def reset_shared_client() -> None:
                 pass
             logger.info("its-in-your-head: shared ONNX worker client reset")
             _shared = None
+
+
+# ---------------------------------------------------------------------------
+# Shared ONNX daemon client (Option S). One daemon process (one model load)
+# serves every client process over the named pipe; the daemon is guarded-
+# spawned by daemon_spawn (WMI + cross-process file lock). This client is the
+# per-process connector. Inert-safe: any failure returns a Tier-1 failure
+# result so the encoder degrades to Tier-0 instead of raising.
+# ---------------------------------------------------------------------------
+_shared_daemon: "OnnxDaemonClient | None" = None
+_shared_daemon_lock = threading.Lock()
+
+
+class OnnxDaemonClient:
+    """Connect to the shared ONNX daemon and embed over its named pipe.
+
+    Returns the same ``EmbedResult`` shape as ``OnnxWorkerClient.embed`` so the
+    encoder is transport-agnostic (stdio worker OR shared daemon).
+    """
+
+    name = "tier-1-onnx-daemon"
+
+    def embed(self, texts: list[str]) -> EmbedResult:
+        from . import daemon_spawn  # local import: avoids a module-level cycle
+        try:
+            client = daemon_spawn.ensure_daemon()
+        except Exception as exc:
+            return EmbedResult(ok=False, failure=Tier1Failure(
+                "daemon-unavailable", f"{type(exc).__name__}: {exc}"))
+        try:
+            res = client.request({"op": "embed", "request_id": None,
+                                  "texts": [str(t) for t in texts]})
+        except Exception as exc:
+            return EmbedResult(ok=False, failure=Tier1Failure(
+                "daemon-embed-error", f"{type(exc).__name__}: {exc}"))
+        finally:
+            client.close()
+        if not res.get("ok"):
+            return EmbedResult(ok=False, failure=Tier1Failure(
+                "daemon-embed-failed", str(res.get("error") or "embed failed")))
+        vectors = [[float(x) for x in v] for v in (res.get("vectors") or [])]
+        return EmbedResult(ok=True, vectors=vectors,
+                           model_version=res.get("model_version"),
+                           dim=res.get("dim"), latency_ms=res.get("latency_ms"),
+                           raw=res)
+
+    def ping(self) -> EmbedResult:
+        from . import daemon_spawn
+        try:
+            client = daemon_spawn.ensure_daemon()
+        except Exception as exc:
+            return EmbedResult(ok=False, failure=Tier1Failure(
+                "daemon-unavailable", f"{type(exc).__name__}: {exc}"))
+        try:
+            res = client.ping()
+        finally:
+            client.close()
+        if not res.get("ok"):
+            return EmbedResult(ok=False, failure=Tier1Failure(
+                "daemon-ping-failed", str(res.get("error") or "ping failed")))
+        return EmbedResult(ok=True, model_version=res.get("model_version"), raw=res)
+
+
+def get_shared_daemon_client() -> OnnxDaemonClient:
+    """Process-wide connector singleton. The daemon itself is shared across
+    processes via the pipe; this only reuses the in-process object."""
+    global _shared_daemon
+    if _shared_daemon is None:
+        with _shared_daemon_lock:
+            if _shared_daemon is None:
+                _shared_daemon = OnnxDaemonClient()
+    return _shared_daemon
+
+
+def reset_shared_daemon_client() -> None:
+    global _shared_daemon
+    with _shared_daemon_lock:
+        _shared_daemon = None
 
 
 # ---------------------------------------------------------------------------

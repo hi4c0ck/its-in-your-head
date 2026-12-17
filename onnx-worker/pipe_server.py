@@ -1,0 +1,218 @@
+"""Stdlib-only (ctypes) multi-client Win32 named-pipe server.
+
+This is the transport for the shared ONNX daemon (Option S). A single daemon
+process owns ONE loaded model and serves ANY NUMBER of client OS processes
+over one named pipe (``\\\\.\\pipe\\<name>``). No pywin32 / no extra dep.
+
+Design (per the shared-daemon plan, .hermes/plans/onnx-shared-daemon.md):
+  * a POOL of pipe instances (default 16 >= #profiles) each served by its own
+    thread -- one blocking client per instance, up to the pool size concurrent;
+  * newline-framed JSON (identical to the legacy stdio protocol, so the client
+    framing is unchanged);
+  * ``handle_fn(req: dict) -> dict | None``: None means SHUTDOWN (the daemon
+    stops serving and exits);
+  * ``idle_exit_s``: a watchdog thread stops the server after this much idle
+    time (no client requests), for the lazy-respawn pattern.
+
+The pipe is ephemeral: when every instance handle is closed the pipe name
+disappears (no on-disk file to "unlink"); the next client's CreateFile fails
+and triggers a respawn.
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import threading
+import time
+from ctypes import wintypes
+from typing import Callable, Optional
+
+_KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+# --- constants --------------------------------------------------------------
+INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+PIPE_ACCESS_DUPLEX = 0x00000003
+PIPE_ACCESS_INBOUND = 0x00000001
+PIPE_ACCESS_OUTBOUND = 0x00000002
+PIPE_TYPE_BYTE = 0x00000000
+PIPE_READMODE_BYTE = 0x00000000
+PIPE_WAIT = 0x00000000
+PIPE_UNLIMITED_INSTANCES = 0xFF
+FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
+ERROR_PIPE_BUSY = 0x2A          # 42
+ERROR_BROKEN_PIPE = 0x00000035  # 53
+NMPWAIT_WAITFORONE = 0x00000001
+NMPWAIT_NOWAIT = 0x00000002
+INFINITE = 0xFFFFFFFF
+
+_KERNEL32.CreateNamedPipeW.argtypes = [
+    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+    wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+]
+_KERNEL32.CreateNamedPipeW.restype = wintypes.HANDLE
+_KERNEL32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+_KERNEL32.ConnectNamedPipe.restype = wintypes.BOOL
+_KERNEL32.DisconnectNamedPipe.argtypes = [wintypes.HANDLE]
+_KERNEL32.DisconnectNamedPipe.restype = wintypes.BOOL
+_KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
+_KERNEL32.CloseHandle.restype = wintypes.BOOL
+_KERNEL32.ReadFile.argtypes = [
+    wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+    ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+]
+_KERNEL32.ReadFile.restype = wintypes.BOOL
+_KERNEL32.WriteFile.argtypes = [
+    wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
+    ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+]
+_KERNEL32.WriteFile.restype = wintypes.BOOL
+_KERNEL32.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+_KERNEL32.WaitNamedPipeW.restype = wintypes.BOOL
+_KERNEL32.GetLastError.restype = wintypes.DWORD
+
+
+def _pipe_name(name: str) -> str:
+    return name if name.startswith("\\\\.") else f"\\\\.\\pipe\\{name.lstrip(chr(92))}"
+
+
+class _Server:
+    """A pool of named-pipe instances, each on its own serving thread."""
+
+    def __init__(self, pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
+                 max_clients: int = 16, idle_exit_s: float = 0.0,
+                 buf_size: int = 65536):
+        self.pipe_name = _pipe_name(pipe_name)
+        self.handle_fn = handle_fn
+        self.max_clients = max(1, int(max_clients))
+        self.idle_exit_s = float(idle_exit_s)
+        self.buf_size = buf_size
+        self._last_activity = time.monotonic()
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._handles: list[int] = []
+
+    # -- instance creation ---------------------------------------------------
+    def _create_instance(self, first: bool) -> int:
+        access = PIPE_ACCESS_DUPLEX
+        if first:
+            access |= FILE_FLAG_FIRST_PIPE_INSTANCE
+        mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT
+        h = _KERNEL32.CreateNamedPipeW(
+            self.pipe_name, access, mode, self.max_clients,
+            self.buf_size, self.buf_size, 0, None)
+        if h in (None, 0, INVALID_HANDLE_VALUE, -1):
+            raise OSError(f"CreateNamedPipeW failed: {ctypes.get_last_error()}")
+        return h
+
+    def start(self) -> None:
+        for i in range(self.max_clients):
+            h = self._create_instance(first=(i == 0))
+            self._handles.append(h)
+            t = threading.Thread(target=self._serve_instance, args=(h,),
+                                 name=f"iwyh-pipe-{i}", daemon=True)
+            t.start()
+            self._threads.append(t)
+        if self.idle_exit_s > 0:
+            threading.Thread(target=self._idle_watchdog, daemon=True).start()
+
+    def _serve_instance(self, h: int) -> None:
+        while not self._stop.is_set():
+            ok = _KERNEL32.ConnectNamedPipe(h, None)
+            if not ok:
+                err = ctypes.get_last_error()
+                if err == ERROR_PIPE_BUSY:
+                    # A client is actually connected on this instance.
+                    _KERNEL32.WaitNamedPipeW(self.pipe_name, NMPWAIT_NOWAIT)
+                    continue
+                break
+            self._client_session(h)
+
+    def _client_session(self, h: int) -> None:
+        acc = b""
+        try:
+            while not self._stop.is_set():
+                line, acc = self._read_line(h, acc)
+                if line is None:
+                    break  # client closed
+                req = json.loads(line.decode("utf-8"))
+                self._last_activity = time.monotonic()
+                resp = self.handle_fn(req)
+                if resp is None:
+                    # shutdown requested -> stop the whole server
+                    self._stop.set()
+                    break
+                out = (json.dumps(resp) + "\n").encode("utf-8")
+                if not self._write_all(h, out):
+                    break
+        finally:
+            try:
+                _KERNEL32.DisconnectNamedPipe(h)
+            except Exception:
+                pass
+
+    def _read_line(self, h: int, acc: bytes) -> tuple[Optional[bytes], bytes]:
+        """Blocking read of one newline-terminated line.
+
+        Returns ``(line, rest)``: ``line`` is the bytes before the first
+        newline (or None on EOF), and ``rest`` is any leftover bytes after it
+        that must be carried into the next call. This is what keeps the
+        accumulator correct across multiple requests.
+        """
+        buf = acc
+        while b"\n" not in buf:
+            chunk = ctypes.create_string_buffer(self.buf_size)
+            got = wintypes.DWORD(0)
+            ok = _KERNEL32.ReadFile(h, chunk, self.buf_size,
+                                    ctypes.byref(got), None)
+            if not ok or got.value == 0:
+                return (None, buf)  # EOF / broken pipe
+            buf += chunk.raw[: got.value]
+        line, rest = buf.split(b"\n", 1)
+        return (line, rest)
+
+    def _write_all(self, h: int, data: bytes) -> bool:
+        off = 0
+        while off < len(data):
+            got = wintypes.DWORD(0)
+            ok = _KERNEL32.WriteFile(h, data[off:off + self.buf_size],
+                                      min(self.buf_size, len(data) - off),
+                                      ctypes.byref(got), None)
+            if not ok or got.value == 0:
+                return False
+            off += got.value
+        return True
+
+    def _idle_watchdog(self) -> None:
+        # Check every 30 s; stop when idle for idle_exit_s.
+        interval = min(30.0, self.idle_exit_s)
+        while not self._stop.is_set():
+            time.sleep(interval)
+            if (time.monotonic() - self._last_activity) >= self.idle_exit_s:
+                self._stop.set()
+                return
+
+    def stop(self) -> None:
+        # Signal stop. Do NOT CloseHandle the instance handles: an instance
+        # with a PENDING ConnectNamedPipe (the common idle case) makes
+        # CloseHandle block until a client connects (MS docs). The serving
+        # threads are daemons, so when the process exits the OS closes every
+        # handle and kills the blocked threads. For the daemon use-case
+        # (run/main returns -> process exits) that is exactly the clean path.
+        self._stop.set()
+
+    @property
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
+
+def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
+        max_clients: int = 16, idle_exit_s: float = 0.0) -> int:
+    """Blocking run; returns the process exit code (0 clean, 13 idle)."""
+    srv = _Server(pipe_name, handle_fn, max_clients=max_clients,
+                  idle_exit_s=idle_exit_s)
+    srv.start()
+    # Main thread waits until a stop signal (shutdown op or idle-exit).
+    while not srv.stopped:
+        time.sleep(0.25)
+    srv.stop()
+    return 13 if srv.stopped else 0

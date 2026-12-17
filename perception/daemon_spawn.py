@@ -1,0 +1,309 @@
+"""Shared ONNX daemon lifecycle (Option S): WMI spawn + registry + guarded
+first-spawn + status/control.
+
+One ONNX daemon process (one model load) is spawned via WMI
+``Win32_Process.Create`` so its parent is the WMI provider host, NOT the
+churning multiplex gateway -- it is therefore outside the gateway's
+KILL_ON_CLOSE job and survives gateway restarts (tremor survival), while still
+living in the caller's user session (so logoff/shutdown ends it: general-exit
+correctness). See .hermes/plans/onnx-shared-daemon.md (G1).
+
+Everything here is best-effort and inert-safe: a failure degrades Tier-1 to
+Tier-0 and raises a narrow exception the encoder catches.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from typing import Optional
+
+from . import pipe_client
+from .worker_client import (
+    DAEMON_PIPE_NAME,
+    PLUGIN_ID,
+    _MODEL_ID_FOR_DIR,
+    _safe_model_dirname,
+    _scan_pm_env_interpreter,
+    _pm_env_scan_homes,
+    ROOT,
+)
+
+# idle self-exit: no clients for this long -> daemon exits + unlinks the pipe.
+# Must exceed the gateway crash-respawn window (~30 s) so a tremor does not
+# idle-exit a still-wanted daemon; 10 min is the owner-confirmed value.
+DAEMON_IDLE_EXIT_MIN = 10
+
+_WORKER_PY = ROOT / "onnx-worker" / "worker.py"
+_MANIFEST = ROOT / "onnx" / "manifest.json"
+
+# WMI spawn helper (writes nothing; runs Win32_Process.Create and prints the pid).
+_WMI_PS1 = (
+    "$ErrorActionPreference='Stop'\n"
+    "$cmd = $env:IWYH_DAEMON_CMD\n"
+    "if (-not $cmd) { Write-Error 'IWYH_DAEMON_CMD not set'; exit 2 }\n"
+    "$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+    "-Arguments @{ CommandLine = $cmd }\n"
+    "if ($res.ReturnValue -ne 0) { Write-Error 'WMI create rc=' + $res.ReturnValue; exit 1 }\n"
+    "Write-Output $res.ProcessId\n"
+)
+
+
+class DaemonSpawnError(RuntimeError):
+    pass
+
+
+def _hermes_home() -> Path:
+    try:
+        from hermes_constants import get_hermes_home
+        return Path(get_hermes_home())
+    except Exception:
+        env = os.environ.get("HERMES_HOME")
+        if env:
+            return Path(env)
+        raise DaemonSpawnError("cannot resolve the Hermes home root")
+
+
+def shared_model_dir() -> Path:
+    """The single shared model dir (global plugin-data), one physical copy."""
+    root = _hermes_home() / "plugin-data" / PLUGIN_ID / "models" / _safe_model_dirname(_MODEL_ID_FOR_DIR)
+    if root.is_dir():
+        return root
+    # Fallback: a per-profile copy (the daemon still serves one model).
+    for home in _pm_env_scan_homes():
+        cand = home / "plugin-data" / PLUGIN_ID / "models" / _safe_model_dirname(_MODEL_ID_FOR_DIR)
+        if cand.is_dir():
+            return cand
+    raise DaemonSpawnError(f"shared ONNX model dir not found under {_hermes_home()}")
+
+
+def resolve_daemon_venv_python() -> str:
+    """First existing ONNX venv interpreter across the global + profile homes."""
+    homes = _pm_env_scan_homes()
+    try:
+        homes.insert(0, _hermes_home())
+    except Exception:
+        pass
+    py = _scan_pm_env_interpreter(homes)
+    if not py:
+        raise DaemonSpawnError("ONNX venv not provisioned (run /mirror engine enable)")
+    return py
+
+
+def _registry_dir(model_dir: Path) -> Path:
+    d = Path(model_dir) / "onnx-workers"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _registry_path(model_dir: Path) -> Path:
+    return _registry_dir(model_dir) / "daemon.json"
+
+
+def _lock_path(model_dir: Path) -> Path:
+    return _registry_dir(model_dir) / "daemon.lock"
+
+
+def build_daemon_cmdline() -> str:
+    venv = resolve_daemon_venv_python()
+    model_dir = shared_model_dir()
+    if not _WORKER_PY.is_file():
+        raise DaemonSpawnError(f"worker.py not found: {_WORKER_PY}")
+    if not _MANIFEST.is_file():
+        raise DaemonSpawnError(f"manifest not found: {_MANIFEST}")
+    args = [
+        f'"{venv}"', f'"{_WORKER_PY}"', f'"{model_dir}"', f'"{_MANIFEST}"',
+        "--pipe", DAEMON_PIPE_NAME,
+        "--idle-exit", str(DAEMON_IDLE_EXIT_MIN),
+    ]
+    return " ".join(args)
+
+
+def spawn_daemon_wmi() -> int:
+    """Win32_Process.Create the daemon; return the new pid."""
+    cmdline = build_daemon_cmdline()
+    env = os.environ.copy()
+    env["IWYH_DAEMON_CMD"] = cmdline
+    tmp = Path(os.environ.get("TMP", "/tmp"))
+    ps1 = tmp / "iwyh-daemon-spawn.ps1"
+    ps1.write_text(_WMI_PS1, encoding="ascii")
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
+            env=env, capture_output=True, text=True, timeout=60,
+        )
+    finally:
+        ps1.unlink(missing_ok=True)
+    out = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not out:
+        raise DaemonSpawnError(
+            f"WMI daemon spawn failed rc={proc.returncode}: "
+            f"{(proc.stderr or proc.stdout or '').strip()[:300]}")
+    pid = int(out.splitlines()[-1])
+    return pid
+
+
+def _read_registry(model_dir: Path) -> Optional[dict]:
+    p = _registry_path(model_dir)
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _write_registry(model_dir: Path, entry: dict) -> None:
+    _registry_path(model_dir).write_text(json.dumps(entry), encoding="utf-8")
+
+
+def _session_of_pid(pid: int) -> Optional[int]:
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\" -ErrorAction SilentlyContinue).SessionId"],
+            capture_output=True, text=True, timeout=20,
+        )
+        out = (r.stdout or "").strip()
+        return int(out) if out.isdigit() else None
+    except Exception:
+        return None
+
+
+def _file_lock(model_dir: Path):
+    """Cross-process advisory lock (Windows msvcrt). Context manager."""
+    import msvcrt
+
+    class _Lock:
+        def __enter__(self):
+            self._f = open(_lock_path(model_dir), "a")
+            self._f.seek(0)
+            self._f.write(f"{os.getpid()}\n")
+            self._f.flush()
+            while True:
+                try:
+                    msvcrt.locking(self._f.fileno(), msvcrt.LK_LOCK, 1)
+                    return self
+                except OSError:
+                    time.sleep(0.05)
+
+        def __exit__(self, *exc):
+            try:
+                import msvcrt as _m
+                _m.locking(self._f.fileno(), _m.LK_UNLCK, 1)
+            except Exception:
+                pass
+            self._f.close()
+
+    return _Lock()
+
+
+def pipe_is_reachable(timeout_s: float = 2.0) -> bool:
+    """True when a live daemon answers a ping over the pipe."""
+    try:
+        c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
+        c.connect(wait_s=timeout_s)
+        try:
+            c.ping()
+            return True
+        finally:
+            c.close()
+    except Exception:
+        return False
+
+
+def ensure_daemon() -> pipe_client.PipeClient:
+    """Return a connected pipe client; guarded-spawn the daemon if absent."""
+    model_dir = shared_model_dir()
+    if pipe_is_reachable():
+        c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
+        c.connect(wait_s=15.0)
+        return c
+    with _file_lock(model_dir):
+        if pipe_is_reachable():
+            c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
+            c.connect(wait_s=15.0)
+            return c
+        pid = spawn_daemon_wmi()
+        # wait for the pipe to come up (model load 2-6 s + margin)
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline:
+            if pipe_is_reachable(timeout_s=1.0):
+                break
+            time.sleep(0.2)
+        session = _session_of_pid(pid)
+        _write_registry(model_dir, {
+            "pid": pid, "session": session,
+            "pipe": DAEMON_PIPE_NAME,
+            "idle_exit_min": DAEMON_IDLE_EXIT_MIN,
+            "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "model_dir": str(model_dir),
+        })
+        c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
+        c.connect(wait_s=15.0)
+        return c
+
+
+def daemon_status() -> dict:
+    try:
+        model_dir = shared_model_dir()
+    except Exception as exc:
+        return {"state": "not-started", "error": str(exc)}
+    reg = _read_registry(model_dir) or {}
+    # Keep the probe short: when the daemon is up the pipe ping returns in
+    # single-digit ms; when it is down this is the only cost. A 0.6 s window
+    # cleanly separates "running" from "down" without stalling a sync caller
+    # (the host-child loop contract) on a dashboard poll.
+    live = pipe_is_reachable(timeout_s=0.6)
+    pid = reg.get("pid")
+    state = "running" if live else ("idle-exited" if reg.get("pid") else "not-started")
+    return {
+        "state": state,
+        "pid": pid,
+        "session": reg.get("session"),
+        "pipe": DAEMON_PIPE_NAME,
+        "idle_exit_min": reg.get("idle_exit_min", DAEMON_IDLE_EXIT_MIN),
+        "model_dir": reg.get("model_dir"),
+        "live": live,
+    }
+
+
+def daemon_control(action: str) -> dict:
+    model_dir = shared_model_dir()
+    action = (action or "").lower()
+    if action in ("stop", "shutdown"):
+        if not pipe_is_reachable(timeout_s=1.5):
+            return {"ok": True, "state": "not-running"}
+        c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
+        c.connect(wait_s=5.0)
+        try:
+            c.request({"op": "shutdown"})
+        except Exception:
+            pass
+        finally:
+            c.close()
+        _write_registry(model_dir, {"pid": None, "stopped": time.strftime("%Y-%m-%dT%H:%M:%S")})
+        return {"ok": True, "state": "stopped"}
+    if action in ("start", "connect", "reconnect"):
+        client = ensure_daemon()
+        return {"ok": True, "state": "running",
+                "pid": (_read_registry(model_dir) or {}).get("pid")}
+    if action in ("restart", "force-respawn"):
+        daemon_control("stop")
+        # brief settle so the pipe is gone before we respawn
+        for _ in range(20):
+            if not pipe_is_reachable(timeout_s=0.3):
+                break
+            time.sleep(0.1)
+        client = ensure_daemon()
+        return {"ok": True, "state": "running",
+                "pid": (_read_registry(model_dir) or {}).get("pid")}
+    raise DaemonSpawnError(f"unknown daemon control action: {action!r}")
+
+
+__all__ = [
+    "DAEMON_PIPE_NAME", "DAEMON_IDLE_EXIT_MIN", "DaemonSpawnError",
+    "shared_model_dir", "resolve_daemon_venv_python", "build_daemon_cmdline",
+    "spawn_daemon_wmi", "ensure_daemon", "daemon_status", "daemon_control",
+    "pipe_is_reachable", "_read_registry",
+]

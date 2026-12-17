@@ -20,6 +20,10 @@ tokenizer.json (no `transformers` dependency). Pooling is mean over the
 attention mask; vectors are L2-normalized (manifest `embedding` block).
 
 Usage: python worker.py <model_dir> <manifest.json>
+         python worker.py <model_dir> <manifest.json> --pipe iwyh-onnx --idle-exit 10
+
+The ``--pipe`` mode serves the same protocol over a multi-client Win32 named
+pipe (the shared ONNX daemon, Option S) instead of stdio; see pipe_server.py.
 """
 from __future__ import annotations
 
@@ -147,14 +151,43 @@ class Worker:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("usage: worker.py <model_dir> <manifest.json>", file=sys.stderr)
+    args = list(argv[1:])
+    model_dir = manifest = None
+    pipe_name: str | None = None
+    idle_exit_min = 0.0
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--pipe":
+            pipe_name = args[i + 1]
+            i += 2
+        elif a == "--idle-exit":
+            idle_exit_min = float(args[i + 1])
+            i += 2
+        elif model_dir is None:
+            model_dir = a
+            i += 1
+        elif manifest is None:
+            manifest = a
+            i += 1
+        else:
+            i += 1
+    if not model_dir or not manifest:
+        print("usage: worker.py <model_dir> <manifest.json> "
+              "[--pipe NAME] [--idle-exit MIN]", file=sys.stderr)
         return 2
     try:
-        worker = Worker(argv[1], argv[2])
+        worker = Worker(model_dir, manifest)
     except Exception as exc:  # startup failure is reported on stderr, exit non-zero
         print(f"worker startup failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
+    if pipe_name:
+        # Shared-daemon mode: serve the same protocol over a multi-client
+        # named pipe. pipe_server is a sibling module in the onnx-worker dir
+        # (sys.path[0] when run as a script).
+        import pipe_server  # noqa: WPS433
+        return pipe_server.run(pipe_name, worker.handle, max_clients=16,
+                               idle_exit_s=idle_exit_min * 60.0)
     for line in sys.stdin:
         line = line.strip()
         if not line:

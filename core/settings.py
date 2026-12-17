@@ -34,6 +34,12 @@ DEFAULTS = {
     # the gateway's Tier-1 encode degrades to Tier-0. Default False =
     # current behaviour. See .hermes/plans/onnx-owner-a-cutover.md.
     "perception.onnx_owner_gate": False,
+    # Shared ONNX daemon (Option S, 2026-12-17): when True, Tier-1 embeds go
+    # to the single shared ONNX daemon (one WMI-spawned process, one model
+    # load, serves every profile over its named pipe; survives gateway
+    # churn) instead of the per-process stdio worker. Default False = legacy.
+    # See .hermes/plans/onnx-shared-daemon.md.
+    "perception.onnx_shared_daemon": False,
     # D3 upscale route B (manual injection): extra bank patterns, each an
     # object {name: str, prompt: [str, ...], agent: [str, ...]}.
     "perception.custom_patterns": [],

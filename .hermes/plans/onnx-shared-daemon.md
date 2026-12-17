@@ -1,0 +1,133 @@
+# ONNX shared daemon (Option S) — binding fix within the Hermes multiplex
+
+Date: 2026-12-17 · status: **SHIPPED + live-E2E verified (owner-confirmed G1–G3 + control surface)**
+Supersedes the per-profile host_child A-cutover tail (poller + `events.operation` v13) — see the
+"Rollback" section: we **supersede, do not destructively delete** (privacy invariant + reaper kept).
+This also closes the open A-cutover points: G1 tremor-survival + clean-close and G3 compactness are
+delivered by the WMI-spawned shared daemon; the 4/6 "continue" items are folded in here.
+
+## Decision
+One **shared ONNX daemon** (one model load) + **named-pipe IPC**, owned/stable within the
+Hermes multiplex, replacing "one worker per profile". Shared **compute** only; all
+**state stays per-profile**. Owner confirmed all open items.
+
+## Guarantees (owner-confirmed)
+- **G1 — one process, survives tremors, closes on general exit.**
+  - Daemon spawned via **WMI `Win32_Process.Create`** → parent = WMI provider host
+    (NOT the gateway) → **not a member of the gateway's KILL_ON_CLOSE job** → gateway
+    crash/respawn does **not** kill it (tremor survival).
+  - Daemon's `SessionId` = **the interactive `user` Windows logon session** (same as the
+    gateway), **not** Session 0. ⇒ on logoff/shutdown/reboot the OS kills it (general
+    exit). **Verify on first run: `Win32_Process.SessionId` of daemon == gateway's and
+    != 0; if 0 → re-spawn with the user token.**
+  - One instance guaranteed: registry + **file lock** arbitrate first-spawn;
+    **launch-tag** (model sha | runtime) replaces stale, never duplicates a live one.
+  - **Hard:** session end → OS kill. **Backstops:** explicit `{"op":"shutdown"}` over
+    the pipe (Stop control / app-exit hook) + **idle self-exit 10 min** (no clients →
+    exit + unlink pipe).
+- **G2 — per-profile preserved.** Shared = exactly the ONNX model + encoder (compute).
+  Each profile keeps its own activity pool, signal level, colors, and portrait/metric
+  snapshots in its own `data.db`. Flow: profile gathers **its** pool → sends **text** to
+  the shared daemon → gets **vector** → computes/stores **its** state in **its** `data.db`.
+  The daemon is **stateless** (holds the model, not per-profile state).
+- **G3 — compact, non-interfering.** One model on disk (not N) and one in RAM (not N);
+  daemon is stateless ⇒ zero per-profile data bloat; per-profile tables keep their caps.
+  Isolation: daemon is a separate process ⇒ **a model crash never takes down the
+  gateway/host_child**; on daemon failure Tier-1 degrades to Tier-0 (no crash, bounded
+  backoff).
+
+## Confirmed parameters
+1. `SessionId` = interactive `user` session (= gateway's); verify != 0 at spawn.
+2. idle self-exit = **10 min** (no warm-spawn; on return the first Tier-1 event lazily
+   respawns the daemon, ~2–6 s one-time model reload ⇒ brief Tier-0 blip, no state loss).
+3. Shared global model dir **inside the Hermes tree**:
+   `C:\Users\user\AppData\Local\hermes\plugin-data\its-in-your-head\models\`
+   (one physical copy; per-profile `models/` resolves here via junction/fallback;
+   registry + pipe live in the same global dir). Not a system service, not ProgramData.
+
+## Architecture
+- **Daemon** (`onnx-worker/worker.py` + new `--pipe` mode): loads the shared model ONCE,
+  listens on a **named pipe** `\\.\pipe\iwyh-onnx` (multi-client; `ctypes`
+  `CreateNamedPipeW`, `PIPE_REJECT_PULL...` instances; per-client threads), serves the
+  existing JSON-line protocol over the pipe. Idle 10 min → exit + unlink.
+- **Spawn** (new `perception/daemon_spawn.py`): **WMI `Win32_Process.Create`**
+  (PowerShell `Invoke-CimMethod` — no extra Python dep). First client spawns under a
+  **file lock** in the global dir; losers connect. Records `daemon-<pid>.json`
+  (pid, session, model sha, launch-tag, started) in the global registry.
+- **Client** (`perception/worker_client.py` → new `OnnxDaemonClient`): connect to the
+  pipe; if absent, trigger the guarded spawn (WMI) then connect. All profiles' Tier-1
+  = lightweight clients. No per-profile Popen/stdout/stderr.
+- **Engine** (`engine.py`): `perception.onnx_shared_daemon` key (default **OFF** =
+  current stdio behaviour). When ON, the encoder uses `OnnxDaemonClient` (shared daemon)
+  instead of the per-process stdio worker. Tier-1 → Tier-0 fallback on daemon absence.
+
+## Control surface (owner-requested)
+Dashboard routes + pane buttons for the daemon:
+- `GET /api/plugins/its-in-your-head/onnx-status` →
+  `{state: running|idle-exited|crashed|offline|not-started, pid, session, model_sha,
+  clients, last_error, launch_tag}`.
+- `POST /onnx-control` → `{action: stop|start|restart|reconnect|force-respawn}`.
+  - **Stop** = clean `{"op":"shutdown"}`.
+  - **Reconnect / Force-respawn** = for the "crashed and did NOT auto-recover" case
+    (model missing/corrupt/interpreter): surface a visible **"ONNX offline"** indicator
+    + diagnostics + reconnect button. Normal idle-exit shows "idle", not an error.
+
+## Rollback (the per-profile A-cutover tail) — DECISION: supersede, do NOT destructively delete
+The shared-daemon key is the new authoritative switch and makes the host-child
+ownership path inert, so we do NOT delete the A-cutover tail. Rationale:
+- **KEEP** `events.operation` column (schema v13) + the C6-safe operation
+  sanitizer — it is a *privacy invariant* (`test_operation_sanitizer_privacy.py`
+  asserts the column holds only the sanitized descriptor), orthogonal to the
+  ONNX binding. Deleting it would lose a shipped privacy guarantee.
+- **KEEP** the churn-tolerant reaper + real-worker tracking (`model_pid` /
+  `_detect_model_child`) — orthogonal and still useful for the legacy stdio
+  worker path; it is a no-op when no per-profile workers exist.
+- **SUPPORTED-INERT** `perception/poller.py` host-child live-engine — the stable
+  host child no longer *owns* the ONNX model once `onnx_shared_daemon` is ON
+  (Tier-1 routes through the shared daemon, not a host-child worker). It stays
+  gated OFF by default; a later cleanup pass may delete it once the shared
+  daemon is proven live. No deletion now = no test churn, fully inert-safe.
+
+## Shipped (this session)
+- `onnx-worker/pipe_server.py` — multi-client Win32 named-pipe server (16
+  instances, newline-framed JSON, idle self-exit, clean stop). The
+  "Extra data" shutdown framing bug is fixed (accumulate a full `\n`-terminated
+  line; never block-join pending ConnectNamedPipe on stop).
+- `perception/pipe_client.py` — reusable client (CreateFileW + PIPE_BUSY
+  retry + newline framing), transport-agnostic.
+- `perception/daemon_spawn.py` — WMI `Win32_Process.Create` spawn (PowerShell
+  `Invoke-CimMethod`, no new dep) + cross-process `msvcrt` file lock +
+  `daemon.json` registry + `ensure_daemon()` guarded first-spawn +
+  `daemon_status()` / `daemon_control(stop|start|restart|reconnect)`.
+- `onnx-worker/worker.py` — `--pipe NAME --idle-exit MIN` transport mode.
+- `perception/worker_client.py` — `OnnxDaemonClient` (+ process singleton
+  `get_shared_daemon_client()`), returns the same `EmbedResult` shape as the
+  stdio client; any daemon failure degrades to a Tier-1 failure (Tier-0).
+- `engine.py` — `perception.onnx_shared_daemon` live key + `shared_daemon_live()`;
+  `_get_backend()` routes Tier-1 through the daemon client when the key is ON.
+- `core/settings.py` + `dashboard/plugin_api._settings_defaults()` — the new C4
+  key (default False) registered in both (mirror test stays green).
+- `dashboard/plugin_api.py` — control surface: `GET /onnx-status` (state +
+  `shared_daemon_enabled` + `crashed`/`needs_reconnect` flags) and
+  `POST /onnx-control` `{stop|start|restart|reconnect}` (blocking work runs
+  off the host-child loop via `asyncio.to_thread`).
+- `tests/test_shared_onnx_daemon.py` — 7 tests (framing regression,
+  shutdown-stops-server, spawn command-line shape, inert status, settings key,
+  engine live-switch, client singleton). All green; full suite 853 passed / 9
+  skipped.
+
+## Live E2E verified (this machine)
+`onnx-worker/_daemon_e2e.py`: WMI spawn → named-pipe connect → ping → embed
+(dim 384) → a SECOND concurrent client embeds → `daemon_status()` reports
+`state=running, session=1` (user session, G1 confirmed live) → `stop` → pipe
+gone. One model, N clients, clean stop.
+
+## Remaining manual steps (owner)
+1. Flip `perception.onnx_shared_daemon=true` (POST `/settings` or
+   `/onnx-control {action:start}`) and restart-all.
+2. Verify `GET /onnx-status` → `state=running`, `session=1`, one daemon pid.
+3. Pane buttons: Stop (`/onnx-control stop`), "ONNX offline" crash indicator
+   (`crashed` flag), Reconnect (`/onnx-control reconnect`).
+4. Follow-up (separate, non-blocking): junction per-profile `models/` to the
+   global shared copy to remove the 118 MB disk duplication (RAM is already
+   de-duplicated by the single daemon).
