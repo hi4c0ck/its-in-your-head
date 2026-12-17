@@ -26,8 +26,11 @@ DEFAULTS = {
     "pulse.thresholds.friction": 0.4,
     "adaptation.enabled": False,
     "adaptation.rules": [],
-    # S2 adjudication 2026-11-06: values tier-0 | tier-1-onnx (default tier-0)
-    "perception.encoder": "tier-0",
+    # S2 adjudication 2026-11-06: values tier-0 | tier-1-onnx.
+    # Fresh-start 2026-12-17: MiniLM (tier-1-onnx) is the DEFAULT encoder so a
+    # newly-connected profile is out-of-the-box on the semantic domain. A
+    # profile that explicitly persists tier-0 keeps it (authoritative DB wins).
+    "perception.encoder": "tier-1-onnx",
     # A-cutover owner gate (2026-12-17): when True, the shared multiplex
     # gateway must NOT spawn/own the ONNX worker (its pid churns -> the
     # 'owner superseded' flap); the stable isolated host child owns it and
@@ -37,9 +40,13 @@ DEFAULTS = {
     # Shared ONNX daemon (Option S, 2026-12-17): when True, Tier-1 embeds go
     # to the single shared ONNX daemon (one WMI-spawned process, one model
     # load, serves every profile over its named pipe; survives gateway
-    # churn) instead of the per-process stdio worker. Default False = legacy.
-    # See .hermes/plans/onnx-shared-daemon.md.
-    "perception.onnx_shared_daemon": False,
+    # churn) instead of the per-process stdio worker.
+    # Fresh-start 2026-12-17: ON by default so a MiniLM default profile is
+    # out-of-the-box on the shared daemon; connect-time warm-up (see
+    # __init__._maybe_warm_onnx_daemon) loads the model so the first encode
+    # is fast. Explicit False in a profile DB keeps the legacy per-process
+    # worker. See .hermes/plans/onnx-shared-daemon.md + fresh-start-minilm.md.
+    "perception.onnx_shared_daemon": True,
     # D3 upscale route B (manual injection): extra bank patterns, each an
     # object {name: str, prompt: [str, ...], agent: [str, ...]}.
     "perception.custom_patterns": [],

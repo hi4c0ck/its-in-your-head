@@ -140,13 +140,13 @@ def test_settings_key_registered_everywhere():
     _settings_defaults mirror (the fallback-mirror test pins the two equal)."""
     from core import settings as core_settings
     assert "perception.onnx_shared_daemon" in core_settings.DEFAULTS
-    assert core_settings.DEFAULTS["perception.onnx_shared_daemon"] is False
+    assert core_settings.DEFAULTS["perception.onnx_shared_daemon"] is True
     try:
         from dashboard import plugin_api
     except Exception as exc:
         pytest.skip(f"dashboard not importable in this env: {exc}")
     mirror = plugin_api._settings_defaults()
-    assert mirror.get("perception.onnx_shared_daemon") is False
+    assert mirror.get("perception.onnx_shared_daemon") is True
 
 
 def test_engine_shared_daemon_live_switch():

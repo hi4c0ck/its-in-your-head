@@ -5,6 +5,7 @@ them. See ARCHITECTURE.md for locked decisions and doc pointers.
 """
 import logging
 import sys
+import threading
 import time
 
 try:  # hermes namespaced import (gateway) vs top-level import (tests)
@@ -191,6 +192,98 @@ def _maybe_start_perception_poller() -> None:
     inst.start()
 
 
+# Connect-time ONNX daemon warm-up (fresh-start 2026-12-17): one detached
+# thread per process; register() may re-run (re-register), so it is guarded.
+_daemon_warm_holder: dict = {}
+
+
+def _maybe_warm_onnx_daemon(ctx) -> None:
+    """Out-of-the-box connect-time warm-up for the shared ONNX daemon.
+
+    When this profile is on the MiniLM encoder + shared ONNX daemon (the new
+    defaults), spawn a detached daemon thread that runs
+    ``perception.daemon_spawn.ensure_daemon()`` (guarded WMI spawn + ONNX
+    model load) so the first Tier-1 encode is fast instead of blocking on
+    the spawn. ``register()`` itself stays I/O-free: every I/O (settings
+    read, spawn, model load) happens on the detached thread — the same
+    precedent as ``metrics.start_worker()``. Inert (no thread) when the
+    profile is not on the MiniLM + shared-daemon scenario, so tier-0 /
+    legacy-worker / gate-off paths are untouched. Idempotent across
+    re-registers.
+    """
+    if _daemon_warm_holder.get("thread") is not None:
+        return
+
+    def _warm() -> None:
+        # Resolve the effective encoder + shared-daemon the same way the
+        # engine's live provider does (DB canon -> ctx mirror -> code
+        # DEFAULTS) so the warm-up decision matches the backend the engine
+        # will actually build. All I/O is on this detached thread.
+        try:
+            enc, shared = None, None
+            try:
+                try:
+                    from .storage import database as _db
+                    from .storage import userstore as _us
+                except ImportError:
+                    from storage import database as _db
+                    from storage import userstore as _us
+                # Lazy-DB rule: read the authoritative DB canon ONLY when the
+                # profile DB file already exists. A fresh profile has none
+                # yet, and connect() must NOT create it on the register()
+                # path (doctor runs register() under a temp HERMES_HOME and
+                # deletes it). Fall through to the ctx mirror + DEFAULTS when
+                # the file is absent.
+                doc = {}
+                if _db.resolve_path().exists():
+                    conn = _db.connect()
+                    try:
+                        doc = _us.load(conn) or {}
+                    finally:
+                        conn.close()
+                if doc.get("perception.encoder") in ("tier-0", "tier-1-onnx"):
+                    enc = doc["perception.encoder"]
+                if "perception.onnx_shared_daemon" in doc:
+                    shared = bool(doc["perception.onnx_shared_daemon"])
+            except Exception:
+                enc, shared = None, None
+            # ctx mirror fallback, then code DEFAULTS.
+            try:
+                try:
+                    from .core import settings as _settings
+                except ImportError:
+                    from core import settings as _settings
+                get = getattr(ctx, "get_config", None)
+                defaults = _settings.DEFAULTS
+                if enc is None:
+                    enc = (get("perception.encoder",
+                              defaults["perception.encoder"])
+                           if callable(get) else defaults["perception.encoder"])
+                if shared is None:
+                    shared = (bool(get("perception.onnx_shared_daemon",
+                                       defaults["perception.onnx_shared_daemon"]))
+                              if callable(get)
+                              else bool(defaults["perception.onnx_shared_daemon"]))
+            except Exception:
+                from core import settings as _settings
+                enc = enc or _settings.DEFAULTS["perception.encoder"]
+                shared = bool(_settings.DEFAULTS["perception.onnx_shared_daemon"])
+            if enc != "tier-1-onnx" or not shared:
+                return  # not the MiniLM + shared-daemon scenario
+            try:
+                from .perception import daemon_spawn as _ds
+            except ImportError:
+                from perception import daemon_spawn as _ds
+            _ds.ensure_daemon()
+            logger.info("its-in-your-head: ONNX connect warm-up ready")
+        except Exception as exc:
+            logger.warning("its-in-your-head: ONNX connect warm-up failed: %s", exc)
+
+    t = threading.Thread(target=_warm, name="iwyh-onnx-warm", daemon=True)
+    _daemon_warm_holder["thread"] = t
+    t.start()
+
+
 def register(ctx):
     # Pin the plugin data home deterministically from ctx BEFORE any
     # storage/model resolution can happen. 2026-12-16 split-brain:
@@ -249,4 +342,8 @@ def register(ctx):
     # its first DB touch to the first tick, honoring the lazy-DB rule), so the
     # gateway / doctor / gate-OFF paths are untouched.
     _maybe_start_perception_poller()
+    # Fresh-start out-of-the-box: warm the shared ONNX daemon so a MiniLM
+    # default profile encodes immediately on connect (detached thread; I/O
+    # stays off the register() path).
+    _maybe_warm_onnx_daemon(ctx)
     logger.info("its-in-your-head: observer hooks + metrics worker registered")
