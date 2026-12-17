@@ -90,3 +90,61 @@ def test_never_raises_on_odd_argv(wc, monkeypatch):
             monkeypatch.setattr(sys, "argv", [])
         r = wc._process_role()
         assert r in ("host-child", "gateway", "direct")
+
+
+# --- Owner-gate (the A-cutover switch, default OFF = current behaviour) ----
+# The gate short-circuits the SPAWN path only: when armed and the role is the
+# shared multiplex gateway, _spawn raises Tier1Failure("owner-not-this-process")
+# BEFORE interpreter resolution / Popen, so no worker is ever spawned here.
+# The host child (and direct use) are NOT blocked by the gate.
+
+
+def test_owner_gate_setter(wc):
+    assert wc.owner_gate_enabled() is False  # fresh reload = default OFF
+    wc.set_owner_gate(True)
+    assert wc.owner_gate_enabled() is True
+    wc.set_owner_gate(1)  # truthy coerces
+    assert wc.owner_gate_enabled() is True
+    wc.set_owner_gate(False)
+    assert wc.owner_gate_enabled() is False
+
+
+def test_gate_on_blocks_gateway_spawn(wc, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys, "argv", ["-c", "--profile", "default", "gateway", "run"])
+    wc.set_owner_gate(True)
+    client = wc.OnnxWorkerClient(model_dir=str(tmp_path / "models"))
+    with pytest.raises(wc.Tier1Failure) as exc:
+        client._spawn()
+    assert exc.value.kind == "owner-not-this-process"
+    assert client._proc is None  # gate short-circuited before any Popen
+    wc.set_owner_gate(False)
+
+
+def test_gate_on_does_not_block_host_child(wc, monkeypatch, tmp_path):
+    # host-child role passes the gate; _spawn proceeds to interpreter
+    # resolution. Point at a missing interpreter so it fails FAST there
+    # (post-gate) with NO Popen — proving the gate let it through.
+    monkeypatch.setattr(sys, "argv", ["C:/.../plugin_host_child.py"])
+    wc.set_owner_gate(True)
+    client = wc.OnnxWorkerClient(model_dir=str(tmp_path / "models"))
+    client.interpreter = str(tmp_path / "no-such-python")
+    with pytest.raises(wc.Tier1Failure) as exc:
+        client._spawn()
+    assert exc.value.kind == "runtime-unavailable"  # not the gate
+    assert client._proc is None
+    wc.set_owner_gate(False)
+
+
+def test_gate_off_allows_gateway_spawn(wc, monkeypatch, tmp_path):
+    # Default (off) = current behaviour: the gateway is NOT blocked by the
+    # gate; _spawn proceeds to interpreter resolution.
+    monkeypatch.setattr(
+        sys, "argv", ["-c", "--profile", "default", "gateway", "run"])
+    assert wc.owner_gate_enabled() is False
+    client = wc.OnnxWorkerClient(model_dir=str(tmp_path / "models"))
+    client.interpreter = str(tmp_path / "no-such-python")
+    with pytest.raises(wc.Tier1Failure) as exc:
+        client._spawn()
+    assert exc.value.kind == "runtime-unavailable"  # post-gate, not the gate
+    assert client._proc is None

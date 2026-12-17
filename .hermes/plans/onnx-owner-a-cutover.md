@@ -42,15 +42,23 @@ destructive switch: **ready to execute on owner go, needs restart-all to verify*
 
 1. `perception/worker_client.py` — **SHIPPED (inert-safe):**
    - `_process_role()` → `'host-child' | 'gateway' | 'direct'`.
-   - `_should_own_onnx()` → True except for the multiplex gateway.
-   - Tests: `tests/test_onnx_owner_role.py` (7 green).
-2. `perception/worker_client.py :: get_shared_client()` — **A switch (destructive):**
-   - At spawn time, if `_process_role() == "gateway"`: do **not** Popen.
-     Raise `Tier1Failure("owner-not-this-process", …)` so
-     `OnnxMiniLMBackend._get_client()` → `fallback_to_tier0` degrades that
-     encode to Tier-0 (the Tier-0 fallback already exists).
-   - If `_process_role() in ("host-child", "direct")`: spawn as today, but
-     record the **real** worker pid (see 4) and the **stable** owner.
+   - `_should_own_onnx()` → True except the multiplex gateway.
+   - **Owner-gate switch (A-cutover, gated OFF by default):**
+     - `_owner_gate_enabled` (module global, default False) + `set_owner_gate()`
+       + `owner_gate_enabled()`.
+     - `_spawn()` short-circuits: `if _owner_gate_enabled and _process_role()=="gateway"`
+       → `Tier1Failure("owner-not-this-process", …)` BEFORE interpreter/Popen,
+       so no worker is ever spawned here; the Tier-1 failure path degrades the
+       encode to Tier-0 (backoff-bounded, no flap).
+     - Flipped by the live C4 key `perception.onnx_owner_gate` (default False):
+       `engine._get_backend()` follows it each backend resolve via
+       `set_owner_gate(bool(live.get("perception.onnx_owner_gate")))`.
+     - **OFF by default = zero behaviour change = no Tier-1 loss.**
+   - Tests: `tests/test_onnx_owner_role.py` (11 green: 7 role + 4 gate).
+2. `perception/worker_client.py :: get_shared_client()` / `_spawn` — **gated**
+   (see 1): when the owner flips `perception.onnx_owner_gate` ON, the gateway
+   role no longer Popen's; host-child/direct spawn as today but should record
+   the **real** worker pid (see 3) + the **stable** owner.
 3. `perception/worker_client.py :: _spawn` / `_record_worker` — track the real
    model runtime, not the launcher:
    - After `Popen`, resolve the actual model-loading child (the re-exec'd
@@ -62,32 +70,43 @@ destructive switch: **ready to execute on owner go, needs restart-all to verify*
      kill of the owner still reaps the 770 MB model process, not just the
      3 MB launcher.
 4. `__init__.py :: register(ctx)` + `metrics.start_worker()` + engine hooks —
-   **the big move:** make the **isolated host child** run the live perception
-   (on_events / encode), not the gateway. Concretely:
-   - Gate the gateway's perception computation so it does not Tier-1 encode
-     (Tier-0 only); let the isolated child own the metrics worker + engine
-     on_events that feeds the ONNX worker.
-   - Reconcile with the "no live engine / no agent half" design note and the
-     home_pin split-brain guard (`__init__.py:143-148`): the child must
-     resolve the owner profile's data root deterministically (home pin) so its
-     ONNX env + model dir are the named profile's, not the default home.
+   **the big functional move (owner's coding session):** make the **isolated
+   host child** run the live perception (on_events / encode), not the gateway.
+   Concretely: the gateway persists agent events to the `events` table as
+   today; the host child polls the DB for new events, runs `engine.on_events`
+   (Tier-1 via its owned ONNX worker), and writes portrait/pulse to the
+   profile DB. Reconcile the "no live engine / no agent half" design note +
+   the home_pin split-brain guard (`__init__.py:143-148`): the child must
+   resolve the owner profile's data root deterministically (home pin) so its
+   ONNX env + model dir are the named profile's, not the default home.
 5. `perception/worker_client.py :: _reap_stale_workers` — churn tolerance:
    - Do **not** reap a live worker solely because the owner pid changed
      (gateway restart). Reap only on (a) owner truly dead AND worker
      orphaned, or (b) same-owner prior generation, or (c) cross-owner
-     split-brain (the two-module case, already handled by the canonical
-     delegation at lines 54-57). This removes the "superseded at every
-     startup" flap.
+     split-brain (already handled by the canonical delegation, lines 54-57).
+   - This removes the "superseded at every startup" flap.
+
+## Flip procedure (owner)
+
+1. Implement the host_child live-engine (touch point 4) + real-worker tracking
+   (touch point 3) + churn reaper (touch point 5) — the destructive pieces.
+2. POST `/settings` `{ "settings": { "perception.onnx_owner_gate": true } }`
+   (the C4 key now accepted; persisted to the durable store; the engine
+   follows it on the next backend resolve).
+3. Run `restart-all` → verify the live checklist below.
+4. Rollback (if Tier-1 stops populating): POST the key back to `false` +
+   restart-all. The inert primitive + events-cap commits stay (safe).
 
 ## Sequence
 
-1. [x] Ship inert-safe role primitive + tests. (done, this commit)
-2. [ ] Implement `get_shared_client` gate (gateway → Tier-1Failure → Tier-0).
+1. [x] Ship inert-safe role primitive + tests.
+2. [x] Ship the owner-gate switch + C4 key + engine live-follow + 4 gate
+   tests (gated OFF by default = no behaviour change).
 3. [ ] Track the real model worker (registry + watchdog + job membership).
 4. [ ] Move live perception (metrics worker + on_events) to the isolated
    host child; gateway degrades to Tier-0. Reconcile home-pin data-root.
 5. [ ] Churn-tolerant reaper.
-6. [ ] `pytest` green; unit-level owner-role + registry tests.
+6. [ ] `pytest` green; owner flips `perception.onnx_owner_gate` true.
 7. **Owner runs `restart-all`** → verify the live checklist below.
 
 ## Live verification (owner, after restart-all)

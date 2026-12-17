@@ -120,6 +120,28 @@ def _should_own_onnx() -> bool:
     return _process_role() != "gateway"
 
 
+# --- Owner-gate (A-cutover switch, default OFF = current behaviour) -------
+# When enabled, a process whose role is the shared multiplex gateway MUST NOT
+# spawn/own the ONNX worker (its pid churns -> the "owner superseded" flap +
+# untracked dup stacking). The stable isolated host child owns it instead, and
+# the gateway's Tier-1 encode degrades to Tier-0. Flipped via the live C4 key
+# ``perception.onnx_owner_gate`` (engine._get_backend follows it each resolve);
+# see .hermes/plans/onnx-owner-a-cutover.md. OFF by default = zero behaviour
+# change = no Tier-1 loss.
+_owner_gate_enabled = False
+
+
+def set_owner_gate(enabled: bool) -> None:
+    """Arm/disarm the owner gate (called from the engine on live-settings
+    change). Safe to call from any role; only the spawn path honours it."""
+    global _owner_gate_enabled
+    _owner_gate_enabled = bool(enabled)
+
+
+def owner_gate_enabled() -> bool:
+    return _owner_gate_enabled
+
+
 # G6 (2026-12-14): a failed spawn must not be retried from scratch on
 # EVERY encode (PM lookup + model sha256 + reap/sweep + a ping that
 # blocked the caller up to the full 60 s). Degrade with a bounded
@@ -1082,6 +1104,16 @@ class OnnxWorkerClient:
 
     # -- spawn / handshake ------------------------------------------------------
     def _spawn(self) -> None:
+        # A-cutover owner gate (default OFF): when armed, the shared multiplex
+        # gateway must not spawn/own the ONNX worker. Raise Tier1Failure so the
+        # encoder's Tier-1 failure path degrades this call to Tier-0 (no crash,
+        # backoff-bounded, no flap). The stable isolated host child owns it.
+        if _owner_gate_enabled and _process_role() == "gateway":
+            raise Tier1Failure(
+                "owner-not-this-process",
+                "ONNX owner gate is on and this process is the shared multiplex "
+                "gateway (role=gateway): it must not spawn/own the worker. The "
+                "stable isolated host child owns it; Tier-1 degrades to Tier-0 here.")
         interp = self._resolve_interpreter()
         if not self.worker_path.is_file():
             raise Tier1Failure("worker-missing", f"worker not found: {self.worker_path}")

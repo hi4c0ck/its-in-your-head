@@ -520,6 +520,7 @@ def _settings_defaults():
             "adaptation.enabled": False,
             "adaptation.rules": [],
             "perception.encoder": "tier-0",
+            "perception.onnx_owner_gate": False,
             "perception.custom_patterns": [],
             "perception.reinforce": True,
             "perception.reinforce_min_amplification": 0.15,

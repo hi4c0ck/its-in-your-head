@@ -28,6 +28,12 @@ DEFAULTS = {
     "adaptation.rules": [],
     # S2 adjudication 2026-11-06: values tier-0 | tier-1-onnx (default tier-0)
     "perception.encoder": "tier-0",
+    # A-cutover owner gate (2026-12-17): when True, the shared multiplex
+    # gateway must NOT spawn/own the ONNX worker (its pid churns -> the
+    # 'owner superseded' flap); the stable isolated host child owns it and
+    # the gateway's Tier-1 encode degrades to Tier-0. Default False =
+    # current behaviour. See .hermes/plans/onnx-owner-a-cutover.md.
+    "perception.onnx_owner_gate": False,
     # D3 upscale route B (manual injection): extra bank patterns, each an
     # object {name: str, prompt: [str, ...], agent: [str, ...]}.
     "perception.custom_patterns": [],

@@ -39,6 +39,7 @@ try:  # hermes namespaced import (gateway) vs top-level import (tests)
     from .perception import resemblance as _resemblance
     from .perception import portrait as _portrait_mod
     from .perception import patterns as _patterns
+    from .perception import worker_client as _worker_client
     from .core import settings as _settings
     from .core import events as _events
 except ImportError:
@@ -53,6 +54,7 @@ except ImportError:
     from perception import resemblance as _resemblance
     from perception import portrait as _portrait_mod
     from perception import patterns as _patterns
+    from perception import worker_client as _worker_client
     from core import settings as _settings
     from core import events as _events
 
@@ -279,6 +281,15 @@ class Engine:
                 try:
                     live = self._settings_provider() or {}
                     name = str(live.get("perception.encoder") or name)
+                    # A-cutover owner gate (default off): follow the live C4
+                    # key so the shared multiplex gateway can be told not to
+                    # own the ONNX worker (Tier-1 degrades to Tier-0) while
+                    # the stable host child owns it. Fault-isolated.
+                    try:
+                        _worker_client.set_owner_gate(
+                            bool(live.get("perception.onnx_owner_gate")))
+                    except Exception:
+                        pass
                 except Exception:
                     name = self._backend_name
             if name != self._backend_name or self._backend is None:
