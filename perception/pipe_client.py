@@ -14,37 +14,52 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import time
-from ctypes import wintypes
 from typing import Optional
 
-_K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_IS_WINDOWS = (os.name == "nt")
 
+# Plain-integer Windows pipe constants (platform-independent to READ). The
+# ctypes kernel32 handle + argtypes/restype wiring is guarded so this module
+# imports on every platform (named-pipe connect is Windows-only; off-Windows
+# _K32 is None and connect() raises a clear PipeError instead of crashing at
+# import time, which would break cross-platform test collection).
 _GENERIC_READ = 0x80000000
 _GENERIC_WRITE = 0x40000000
 _OPEN_EXISTING = 3
 _FILE_FLAG_OVERLAPPED = 0x1
-_INVALID_HANDLE = wintypes.HANDLE(-1).value
 _ERROR_PIPE_BUSY = 0x2A          # 42
 _ERROR_FILE_NOT_FOUND = 0x2      # 2
 _WAIT_FOREVER = 0xFFFFFFFF
 
-_K32.CreateFileW.argtypes = [
-    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-    wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID]
-_K32.CreateFileW.restype = wintypes.HANDLE
-_K32.CloseHandle.argtypes = [wintypes.HANDLE]
-_K32.CloseHandle.restype = wintypes.BOOL
-_K32.ReadFile.argtypes = [
-    wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
-    ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
-_K32.ReadFile.restype = wintypes.BOOL
-_K32.WriteFile.argtypes = [
-    wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
-    ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
-_K32.WriteFile.restype = wintypes.BOOL
-_K32.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
-_K32.WaitNamedPipeW.restype = wintypes.BOOL
+if _IS_WINDOWS:
+    from ctypes import wintypes
+
+    _K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _INVALID_HANDLE = wintypes.HANDLE(-1).value
+
+    _K32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID]
+    _K32.CreateFileW.restype = wintypes.HANDLE
+    _K32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _K32.CloseHandle.restype = wintypes.BOOL
+    _K32.ReadFile.argtypes = [
+        wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    _K32.ReadFile.restype = wintypes.BOOL
+    _K32.WriteFile.argtypes = [
+        wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    _K32.WriteFile.restype = wintypes.BOOL
+    _K32.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+    _K32.WaitNamedPipeW.restype = wintypes.BOOL
+else:
+    # Non-Windows: no kernel32. Names exist so import never crashes.
+    wintypes = None  # type: ignore[assignment]
+    _K32 = None
+    _INVALID_HANDLE = -1
 
 
 def _pipe_path(name: str) -> str:
@@ -67,6 +82,10 @@ class PipeClient:
     def connect(self, wait_s: float = 15.0) -> None:
         """CreateFileW, retrying on PIPE_BUSY via WaitNamedPipe. Raises
         PipeError if the pipe cannot be reached within ``wait_s``."""
+        if _K32 is None:
+            raise PipeError(
+                "the shared ONNX daemon named pipe is Windows-only; "
+                "connect() is unavailable on this platform")
         deadline = time.monotonic() + max(0.0, wait_s)
         while True:
             h = _K32.CreateFileW(self.pipe_name, _GENERIC_READ | _GENERIC_WRITE,

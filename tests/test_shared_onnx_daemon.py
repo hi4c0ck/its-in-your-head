@@ -27,11 +27,17 @@ if _OW_DIR.is_dir() and str(_OW_DIR) not in sys.path:
 import pipe_server  # noqa: E402
 from perception import pipe_client  # noqa: E402
 
+# Win32 named pipes are Windows-only; the two live-pipe tests skip elsewhere.
+_IS_WIN = (sys.platform == "win32")
+_SKIP_NO_WIN = pytest.mark.skipif(not _IS_WIN,
+                                  reason="Win32 named pipes are Windows-only")
+
 
 def _echo(req: dict):
     return {"ok": True, "echo": req.get("payload"), "request_id": req.get("request_id")}
 
 
+@_SKIP_NO_WIN
 def test_pipe_server_multi_client_framing():
     """Two concurrent clients over one pipe; newline framing must not
     concatenate requests (regression: the 'Extra data' shutdown bug)."""
@@ -69,6 +75,7 @@ def test_pipe_server_multi_client_framing():
         srv.stop()
 
 
+@_SKIP_NO_WIN
 def test_pipe_client_shutdown_stops_server():
     """A client sending {"op":"shutdown"} must set the server's stop flag."""
     pipe_name = "iwyh-test-shutdown-" + uuid.uuid4().hex[:8]

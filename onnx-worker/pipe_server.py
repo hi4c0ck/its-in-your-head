@@ -22,15 +22,19 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import threading
 import time
-from ctypes import wintypes
 from typing import Callable, Optional
 
-_KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_IS_WINDOWS = (os.name == "nt")
 
 # --- constants --------------------------------------------------------------
-INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+# Plain-integer Windows pipe constants (platform-independent to READ). The
+# ctypes kernel32 handle + argtypes/restype wiring is guarded so this module
+# imports on every platform (named pipes are Windows-only; off-Windows
+# _KERNEL32 is None and run() raises a clear error instead of crashing at
+# import time, which would break cross-platform test collection).
 PIPE_ACCESS_DUPLEX = 0x00000003
 PIPE_ACCESS_INBOUND = 0x00000001
 PIPE_ACCESS_OUTBOUND = 0x00000002
@@ -45,30 +49,42 @@ NMPWAIT_WAITFORONE = 0x00000001
 NMPWAIT_NOWAIT = 0x00000002
 INFINITE = 0xFFFFFFFF
 
-_KERNEL32.CreateNamedPipeW.argtypes = [
-    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
-    wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-]
-_KERNEL32.CreateNamedPipeW.restype = wintypes.HANDLE
-_KERNEL32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
-_KERNEL32.ConnectNamedPipe.restype = wintypes.BOOL
-_KERNEL32.DisconnectNamedPipe.argtypes = [wintypes.HANDLE]
-_KERNEL32.DisconnectNamedPipe.restype = wintypes.BOOL
-_KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
-_KERNEL32.CloseHandle.restype = wintypes.BOOL
-_KERNEL32.ReadFile.argtypes = [
-    wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
-    ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
-]
-_KERNEL32.ReadFile.restype = wintypes.BOOL
-_KERNEL32.WriteFile.argtypes = [
-    wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
-    ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
-]
-_KERNEL32.WriteFile.restype = wintypes.BOOL
-_KERNEL32.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
-_KERNEL32.WaitNamedPipeW.restype = wintypes.BOOL
-_KERNEL32.GetLastError.restype = wintypes.DWORD
+if _IS_WINDOWS:
+    from ctypes import wintypes
+
+    _KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+
+    _KERNEL32.CreateNamedPipeW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+        wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+    ]
+    _KERNEL32.CreateNamedPipeW.restype = wintypes.HANDLE
+    _KERNEL32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+    _KERNEL32.ConnectNamedPipe.restype = wintypes.BOOL
+    _KERNEL32.DisconnectNamedPipe.argtypes = [wintypes.HANDLE]
+    _KERNEL32.DisconnectNamedPipe.restype = wintypes.BOOL
+    _KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _KERNEL32.CloseHandle.restype = wintypes.BOOL
+    _KERNEL32.ReadFile.argtypes = [
+        wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+    ]
+    _KERNEL32.ReadFile.restype = wintypes.BOOL
+    _KERNEL32.WriteFile.argtypes = [
+        wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+    ]
+    _KERNEL32.WriteFile.restype = wintypes.BOOL
+    _KERNEL32.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+    _KERNEL32.WaitNamedPipeW.restype = wintypes.BOOL
+    _KERNEL32.GetLastError.restype = wintypes.DWORD
+else:
+    # Non-Windows: no kernel32. The names exist so cross-platform
+    # import/collection never crashes; run() raises if actually used.
+    wintypes = None  # type: ignore[assignment]
+    _KERNEL32 = None
+    INVALID_HANDLE_VALUE = -1
 
 
 def _pipe_name(name: str) -> str:
@@ -208,6 +224,9 @@ class _Server:
 def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
         max_clients: int = 16, idle_exit_s: float = 0.0) -> int:
     """Blocking run; returns the process exit code (0 clean, 13 idle)."""
+    if _KERNEL32 is None:
+        raise RuntimeError(
+            "the ONNX shared-daemon named-pipe server is Windows-only")
     srv = _Server(pipe_name, handle_fn, max_clients=max_clients,
                   idle_exit_s=idle_exit_s)
     srv.start()
