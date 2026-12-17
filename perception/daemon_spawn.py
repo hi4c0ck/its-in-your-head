@@ -248,7 +248,12 @@ def daemon_status() -> dict:
     try:
         model_dir = shared_model_dir()
     except Exception as exc:
-        return {"state": "not-started", "error": str(exc)}
+        # Inert-safe on a bare host (no resolvable Hermes home): no exception,
+        # a known non-running state, and the home-INDEPENDENT constants so the
+        # control surface can always render the pipe name + idle window.
+        return {"state": "not-started", "error": str(exc),
+                "pipe": DAEMON_PIPE_NAME,
+                "idle_exit_min": DAEMON_IDLE_EXIT_MIN}
     reg = _read_registry(model_dir) or {}
     # Keep the probe short: when the daemon is up the pipe ping returns in
     # single-digit ms; when it is down this is the only cost. A 0.6 s window
