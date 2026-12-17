@@ -36,6 +36,12 @@ from .worker_client import (
 # idle-exit a still-wanted daemon; 10 min is the owner-confirmed value.
 DAEMON_IDLE_EXIT_MIN = 10
 
+# Subprocess flag to hide the console window of the ``powershell`` spawn
+# helper (and the session-query helper). The daemon itself runs under a
+# windowless launcher (see resolve_daemon_launcher), so it has no console
+# either. 0 off-Windows, where creationflags is ignored.
+_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
 _WORKER_PY = ROOT / "onnx-worker" / "worker.py"
 _MANIFEST = ROOT / "onnx" / "manifest.json"
 
@@ -92,6 +98,25 @@ def resolve_daemon_venv_python() -> str:
     return py
 
 
+def resolve_daemon_launcher() -> str:
+    """The windowless launcher for the daemon.
+
+    On Windows, prefer ``pythonw.exe`` (the no-console launcher) over the
+    ``python.exe`` that ``resolve_daemon_venv_python`` returns: the daemon
+    talks only over the named pipe, so its console carries no traffic and
+    pythonw simply stops the visible cmd window from flashing on every
+    (re)spawn. Falls back to the regular interpreter when pythonw is
+    absent or we are off Windows (``pythonw`` is a Windows-only thing).
+    """
+    py = resolve_daemon_venv_python()
+    p = Path(py)
+    if p.name.lower().endswith(".exe"):
+        windowless = p.with_name("pythonw.exe")
+        if windowless.is_file():
+            return str(windowless)
+    return py
+
+
 def _registry_dir(model_dir: Path) -> Path:
     d = Path(model_dir) / "onnx-workers"
     d.mkdir(parents=True, exist_ok=True)
@@ -103,7 +128,7 @@ def _registry_path(model_dir: Path) -> Path:
 
 
 def build_daemon_cmdline() -> str:
-    venv = resolve_daemon_venv_python()
+    venv = resolve_daemon_launcher()
     model_dir = shared_model_dir()
     if not _WORKER_PY.is_file():
         raise DaemonSpawnError(f"worker.py not found: {_WORKER_PY}")
@@ -129,6 +154,7 @@ def spawn_daemon_wmi() -> int:
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
             env=env, capture_output=True, text=True, timeout=60,
+            creationflags=_CREATE_NO_WINDOW,
         )
     finally:
         ps1.unlink(missing_ok=True)
@@ -159,6 +185,7 @@ def _session_of_pid(pid: int) -> Optional[int]:
             ["powershell", "-NoProfile", "-Command",
              f"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\" -ErrorAction SilentlyContinue).SessionId"],
             capture_output=True, text=True, timeout=20,
+            creationflags=_CREATE_NO_WINDOW,
         )
         out = (r.stdout or "").strip()
         return int(out) if out.isdigit() else None
@@ -345,7 +372,8 @@ def daemon_control(action: str) -> dict:
 
 __all__ = [
     "DAEMON_PIPE_NAME", "DAEMON_IDLE_EXIT_MIN", "DaemonSpawnError",
-    "shared_model_dir", "resolve_daemon_venv_python", "build_daemon_cmdline",
+    "shared_model_dir", "resolve_daemon_venv_python", "resolve_daemon_launcher",
+    "build_daemon_cmdline",
     "spawn_daemon_wmi", "ensure_daemon", "daemon_status", "daemon_control",
     "pipe_is_reachable", "_read_registry",
 ]

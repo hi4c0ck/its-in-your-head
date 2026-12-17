@@ -106,20 +106,41 @@ def test_pipe_client_shutdown_stops_server():
 
 def test_daemon_spawn_cmdline_shape():
     """build_daemon_cmdline() must assemble the exact WMI command line
-    (venv python + worker.py + shared model dir + manifest + pipe flags)."""
+    (windowless launcher + worker.py + shared model dir + manifest + pipe
+    flags)."""
     from perception import daemon_spawn
     try:
-        venv = daemon_spawn.resolve_daemon_venv_python()
+        launcher = daemon_spawn.resolve_daemon_launcher()
         model_dir = daemon_spawn.shared_model_dir()
     except daemon_spawn.DaemonSpawnError as exc:
         pytest.skip(f"no ONNX venv / model on this host: {exc}")
     cmd = daemon_spawn.build_daemon_cmdline()
-    assert venv in cmd
+    assert launcher in cmd
     assert "worker.py" in cmd
     assert str(model_dir) in cmd
     assert "--pipe" in cmd and "iwyh-onnx" in cmd
     assert "--idle-exit" in cmd and "10" in cmd
     assert "manifest.json" in cmd
+
+
+def test_daemon_launcher_prefers_pythonw():
+    """The daemon launcher must be the windowless ``pythonw.exe`` when the
+    venv ships it (no flashing console on spawn); it falls back to the plain
+    interpreter only when pythonw is genuinely absent (e.g. off-Windows)."""
+    from pathlib import Path
+    from perception import daemon_spawn
+    try:
+        launcher = daemon_spawn.resolve_daemon_launcher()
+        plain = daemon_spawn.resolve_daemon_venv_python()
+    except daemon_spawn.DaemonSpawnError as exc:
+        pytest.skip(f"no ONNX venv on this host: {exc}")
+    p, pp = Path(launcher), Path(plain)
+    if pp.name.lower().endswith(".exe") and pp.with_name("pythonw.exe").is_file():
+        assert p.name.lower() == "pythonw.exe", f"expected pythonw, got {p.name}"
+        assert p.parent == pp.parent
+    else:
+        # pythonw not available here -> fall back to the plain interpreter.
+        assert launcher == plain
 
 
 def test_daemon_status_inert_when_no_daemon():
