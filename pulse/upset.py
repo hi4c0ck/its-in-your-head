@@ -176,11 +176,18 @@ def _clip01(x: float) -> float:
     return max(0.0, min(1.0, float(x)))
 
 
+# Float-noise tolerance for the tier boundaries. f_prime() is a weighted
+# float sum, so a uniform window of value x can land at x ± a few ULPs;
+# the owner-pinned boundary is inclusive (a value AT the tier line belongs
+# to that tier), so allow a tiny epsilon far below any meaningful gap.
+_TIER_EPS = 1e-9
+
+
 def _tier(value: float) -> int:
     """0 = off, 1 = lane entry, 2 = glitch active (D4)."""
-    if value >= UPSET_GLITCH_TIER:
+    if value >= UPSET_GLITCH_TIER - _TIER_EPS:
         return 2
-    if value >= UPSET_LANE_TIER:
+    if value >= UPSET_LANE_TIER - _TIER_EPS:
         return 1
     return 0
 

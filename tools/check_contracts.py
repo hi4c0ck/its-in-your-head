@@ -20,7 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-PINNED_ROUTES = {"/metrics", "/heatmap", "/recent"}          # C1 live
+PINNED_ROUTES = {"/metrics", "/heatmap", "/recent",
+                 "/onnx-status", "/onnx-control"}     # C1 live (ONNX daemon control surface)
 PLANNED_ROUTES = {"/pulse", "/portrait", "/drift", "/context",
                   "/settings", "/reset", "/engine-status"}   # C1 planned (OK to be absent)
 PINNED_EVENTS = {"tick", "pulse", "settings"}                # C2
