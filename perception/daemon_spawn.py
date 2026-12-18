@@ -296,11 +296,19 @@ def pipe_is_reachable(timeout_s: float = 2.0) -> bool:
 
 
 def _pid_alive(pid) -> bool:
-    """Cheap cross-process liveness check (no WMI): open the process handle.
+    """Cheap cross-process liveness check (no WMI): open the process handle
+    AND verify its exit code is STILL_ACTIVE.
 
     Used for spawn coalescing: a registry pid that is alive while the pipe is
     down means the daemon is mid-startup (model load 2-6 s) -- a second
     spawner must WAIT for the pipe, not double-spawn.
+
+    The exit-code check is the one that makes the coalesce signal trustworthy
+    on Windows: a TERMINATING process object stays openable for a window
+    (outstanding handles keep it in the table; MS documents that
+    GetExitCodeProcess distinguishes STILL_ACTIVE from an exited process).
+    A stale registry naming such a zombie would otherwise coalesce every
+    spawner onto a pipe that will never come up.
     """
     try:
         pid = int(pid)
@@ -311,13 +319,19 @@ def _pid_alive(pid) -> bool:
     if os.name == "nt":
         try:
             import ctypes
-            PROCESS_QUERY_LIMITED_INFORMATION = 0x0800
+            PROCESS_QUERY_INFORMATION = 0x0400
+            STILL_ACTIVE = 259
             k32 = ctypes.windll.kernel32
-            handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-            if handle:
+            handle = k32.OpenProcess(PROCESS_QUERY_INFORMATION, False, pid)
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong(STILL_ACTIVE)
+                if not k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return False
+                return code.value == STILL_ACTIVE
+            finally:
                 k32.CloseHandle(handle)
-                return True
-            return False
         except Exception:
             return False
     try:

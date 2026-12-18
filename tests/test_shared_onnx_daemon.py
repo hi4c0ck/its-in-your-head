@@ -233,13 +233,23 @@ def test_worker_pipe_mode_self_exits_before_model_io(monkeypatch):
 
 
 def test_pid_alive():
-    """Cross-process liveness: our own pid is alive; garbage / 0 / None are not."""
+    """Cross-process liveness: our own pid is alive (STILL_ACTIVE); garbage /
+    0 / None / an EXITED process are not. The exited-process case is what the
+    GetExitCodeProcess check adds: a just-terminated process may still be
+    openable on Windows for a window, but its exit code is no longer
+    STILL_ACTIVE (259) -> 'not alive' for coalescing purposes."""
     from perception import daemon_spawn
+    import subprocess
     assert daemon_spawn._pid_alive(os.getpid()) is True
     assert daemon_spawn._pid_alive(0) is False
     assert daemon_spawn._pid_alive(-1) is False
     assert daemon_spawn._pid_alive(None) is False
     assert daemon_spawn._pid_alive("garbage") is False
+    # An exited process: exit code != STILL_ACTIVE -> dead.
+    p = subprocess.Popen(["python", "-c", "pass"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert p.wait() == 0
+    assert daemon_spawn._pid_alive(p.pid) is False
 
 
 def test_acquire_or_spawn_coalesces_on_midstartup_registry(tmp_path, monkeypatch):
