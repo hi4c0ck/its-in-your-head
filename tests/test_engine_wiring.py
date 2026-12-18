@@ -12,6 +12,27 @@ import pytest
 import metrics
 
 
+@pytest.fixture(autouse=True)
+def _no_live_daemon(monkeypatch):
+    """Deterministic encode: Tier-1 shared-daemon path treated as unavailable
+    -> Tier-0 sketch fallback (test assumptions below predate a working
+    Tier-1 protocol; a live dev-machine daemon must not leak real Tier-1
+    vectors into them). See tests/test_rupture.py for the full rationale."""
+    import perception.worker_client as wc
+
+    class _NoDaemon:
+        def embed(self, texts):
+            return wc.EmbedResult(ok=False, failure=wc.Tier1Failure(
+                "test", "daemon disabled in tests"))
+
+        def ping(self):
+            return wc.EmbedResult(ok=False, failure=wc.Tier1Failure(
+                "test", "daemon disabled in tests"))
+
+    monkeypatch.setattr(wc, "OnnxDaemonClient", _NoDaemon)
+    monkeypatch.setattr(wc, "_shared_daemon", None)
+
+
 class _StubBackend:
     """encode() must never be reachable from the hot path."""
 

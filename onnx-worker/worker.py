@@ -3,7 +3,7 @@
 JSON-lines protocol on stdin/stdout (pinned, see plan P3):
 
   {"op":"embed","texts":[...],"request_id":"r1"}
-    -> {"request_id":"r1","vectors":[[f,...]],"model_version":"...",
+    -> {"ok":true,"request_id":"r1","vectors":[[f,...]],"model_version":"...",
         "dim":384,"latency_ms":...}
   {"op":"ping","request_id":"p1"}
     -> {"request_id":"p1","ok":true,"model_version":"...",
@@ -141,6 +141,7 @@ class Worker:
             t0 = time.perf_counter()
             vectors = [self._embed_one(t) for t in texts]
             return {
+                "ok": True,
                 "request_id": rid,
                 "vectors": vectors,
                 "model_version": self.model_version,

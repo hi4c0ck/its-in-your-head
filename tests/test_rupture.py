@@ -12,6 +12,30 @@ from pulse import rupture
 
 
 @pytest.fixture(autouse=True)
+def _no_live_daemon(monkeypatch):
+    """Deterministic encode in tests: the Tier-1 shared-daemon path is treated
+    as unavailable, so OnnxMiniLMBackend falls back to the Tier-0 sketch --
+    the assumption these tests were written under (2026-12-18: they passed
+    while a protocol bug made every Tier-1 embed 'fail'; after the fix a
+    LIVE daemon on the dev machine would leak real Tier-1 vectors into
+    rupture expectations and break them). CI has no daemon; this makes the
+    dev machine behave like CI."""
+    import perception.worker_client as wc
+
+    class _NoDaemon:
+        def embed(self, texts):
+            return wc.EmbedResult(ok=False, failure=wc.Tier1Failure(
+                "test", "daemon disabled in tests"))
+
+        def ping(self):
+            return wc.EmbedResult(ok=False, failure=wc.Tier1Failure(
+                "test", "daemon disabled in tests"))
+
+    monkeypatch.setattr(wc, "OnnxDaemonClient", _NoDaemon)
+    monkeypatch.setattr(wc, "_shared_daemon", None)
+
+
+@pytest.fixture(autouse=True)
 def _tmp_db(tmp_path, monkeypatch):
     db = tmp_path / "rupture.db"
     metrics.set_db_path(db)

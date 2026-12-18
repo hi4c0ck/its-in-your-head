@@ -480,6 +480,10 @@ def daemon_control(action: str) -> dict:
         _dbg(f"control: stop requested")
         if not pipe_is_reachable(timeout_s=1.5):
             return {"ok": True, "state": "not-running"}
+        # Who we are about to stop: a registry entry naming THIS pid is the
+        # stopped owner's own record and must NOT survive the stop -- only a
+        # FRESH entry naming a DIFFERENT (racing respawn) owner may.
+        stopped_pid = (_read_registry(model_dir) or {}).get("pid")
         c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
         c.connect(wait_s=5.0)
         try:
@@ -488,18 +492,24 @@ def daemon_control(action: str) -> dict:
             pass
         finally:
             c.close()
-        # Only clear the registry if it does NOT already name a FRESHER owner
-        # than the one just asked to exit: a racing (re)spawn may have replaced
-        # the stopped owner while this call was in flight, and clobbering its
-        # fresh entry makes every later spawner see 'no owner' and spawn a
-        # duplicate (2026-12-18 twin seen repeatedly at app-restart waves).
+        # Only clear the registry when it does NOT name a FRESHER owner
+        # different from the one just asked to exit: a racing (re)spawn may
+        # have replaced the stopped owner while this call was in flight, and
+        # clobbering its fresh entry makes every later spawner see 'no
+        # owner' and spawn a duplicate (2026-12-18 twin at app-restart
+        # waves). An entry still naming the just-stopped pid (fresh or not)
+        # is that dying process's own record -- clear it.
         reg = _read_registry(model_dir) or {}
+        reg_pid = reg.get("pid")
         age = _registry_start_age_s(reg)
-        if not (reg.get("pid") and age is not None and age < _STARTUP_GRACE_S):
+        if not (reg_pid and reg_pid != stopped_pid
+                and age is not None and age < _STARTUP_GRACE_S):
             _write_registry(model_dir, {"pid": None, "stopped": time.strftime("%Y-%m-%dT%H:%M:%S")})
-            _dbg("control: registry cleared")
+            _dbg(f"control: registry cleared (stopped_pid={stopped_pid}, "
+                 f"post-pid={reg_pid}, age={age if age is None else round(age, 1)}s)")
         else:
-            _dbg(f"control: registry keeps fresh owner pid={reg.get('pid')} (age={age:.0f}s)")
+            _dbg(f"control: registry keeps fresh racing owner pid={reg_pid} "
+                 f"(age={age:.0f}s, stopped_pid={stopped_pid})")
         return {"ok": True, "state": "stopped"}
     if action in ("start", "connect", "reconnect"):
         _dbg(f"control: {action} requested")

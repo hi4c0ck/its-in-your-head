@@ -1558,9 +1558,16 @@ class OnnxDaemonClient:
                 "daemon-embed-error", f"{type(exc).__name__}: {exc}"))
         finally:
             client.close()
-        if not res.get("ok"):
+        # Success contract: an embed response carries 'vectors' and no
+        # 'error' key (success shapes include "ok": True; error shapes carry
+        # "error" and no vectors). Checking only res.get("ok") is what broke
+        # Tier-1 end-to-end on 2026-12-18: the worker's embed response had no
+        # 'ok' key, every SUCCESS was classified as a failure and encode()
+        # silently fell back to Tier-0 vectors stamped under Tier-1 labels.
+        if "error" in res or not res.get("vectors"):
             return EmbedResult(ok=False, failure=Tier1Failure(
-                "daemon-embed-failed", str(res.get("error") or "embed failed")))
+                "daemon-embed-failed",
+                str(res.get("error") or "no vectors in embed response")))
         vectors = [[float(x) for x in v] for v in (res.get("vectors") or [])]
         return EmbedResult(ok=True, vectors=vectors,
                            model_version=res.get("model_version"),

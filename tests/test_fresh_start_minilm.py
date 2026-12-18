@@ -67,10 +67,32 @@ class _Ctx:
 
 
 def _run_warm(mod, ctx, monkeypatch):
-    """Run _maybe_warm_onnx_daemon and join its thread; return the recorder."""
+    """Run _maybe_warm_onnx_daemon and join its thread; return the recorder.
+
+    The fake ensure_daemon must RETURN a working pipe client: the warm-up
+    issues a real one-token embed through OnnxDaemonClient (inference
+    readiness proof, not just pipe+ping), and its internal ensure_daemon()
+    call records a second hit — one warm-up therefore logs [1, 1]."""
     calls = []
     from perception import daemon_spawn
-    monkeypatch.setattr(daemon_spawn, "ensure_daemon", lambda *a, **k: calls.append(1))
+
+    class _FakePipe:
+        def request(self, req, timeout_s=60.0):
+            return {"ok": True, "vectors": [[0.1, 0.2]],
+                    "model_version": "test@rev-test", "dim": 2,
+                    "latency_ms": 1.0}
+
+        def ping(self, timeout_s=10.0):
+            return {"ok": True, "model_version": "test@rev-test"}
+
+        def close(self):
+            pass
+    _fake = _FakePipe()
+
+    def _ensure(*a, **k):
+        calls.append(1)
+        return _fake
+    monkeypatch.setattr(daemon_spawn, "ensure_daemon", _ensure)
     mod._maybe_warm_onnx_daemon(ctx)
     t = mod._daemon_warm_holder.get("thread")
     assert t is not None, "no thread spawned"
@@ -82,7 +104,7 @@ def test_warm_fires_for_silently_default_profile(_tmp_db, monkeypatch):
     # No DB settings + no ctx mirror -> code DEFAULTS (MiniLM + daemon ON).
     mod = _plugin_module()
     calls = _run_warm(mod, _Ctx({}), monkeypatch)
-    assert calls == [1]
+    assert calls == [1, 1], "one warm-up: ensure_daemon + the embed probe's internal call"
 
 
 def test_warm_fires_when_db_pins_minilm(_tmp_db, monkeypatch):
@@ -91,7 +113,7 @@ def test_warm_fires_when_db_pins_minilm(_tmp_db, monkeypatch):
                           "perception.onnx_shared_daemon": True})
     conn.close()
     mod = _plugin_module()
-    assert _run_warm(mod, _Ctx({}), monkeypatch) == [1]
+    assert _run_warm(mod, _Ctx({}), monkeypatch) == [1, 1]
 
 
 def test_warm_skips_when_db_pins_tier0(_tmp_db, monkeypatch):
@@ -115,20 +137,38 @@ def test_warm_uses_ctx_mirror_when_db_silent(_tmp_db, monkeypatch):
     mod = _plugin_module()
     ctx = _Ctx({"perception.encoder": "tier-1-onnx",
                 "perception.onnx_shared_daemon": True})
-    assert _run_warm(mod, ctx, monkeypatch) == [1]
+    assert _run_warm(mod, ctx, monkeypatch) == [1, 1]
 
 
 def test_warm_is_idempotent(_tmp_db, monkeypatch):
     calls = []
     from perception import daemon_spawn
-    monkeypatch.setattr(daemon_spawn, "ensure_daemon", lambda *a, **k: calls.append(1))
+
+    class _FakePipe:
+        def request(self, req, timeout_s=60.0):
+            return {"ok": True, "vectors": [[0.1, 0.2]],
+                    "model_version": "test@rev-test", "dim": 2,
+                    "latency_ms": 1.0}
+
+        def ping(self, timeout_s=10.0):
+            return {"ok": True, "model_version": "test@rev-test"}
+
+        def close(self):
+            pass
+    _fake = _FakePipe()
+
+    def _ensure(*a, **k):
+        calls.append(1)
+        return _fake
+    monkeypatch.setattr(daemon_spawn, "ensure_daemon", _ensure)
     mod = _plugin_module()
     mod._maybe_warm_onnx_daemon(_Ctx({}))
     mod._maybe_warm_onnx_daemon(_Ctx({}))
     t = mod._daemon_warm_holder.get("thread")
     assert t is not None
     t.join(timeout=10)
-    assert calls.count(1) == 1, "second register() must not spawn a 2nd warm-up"
+    assert calls.count(1) == 2, \
+        "one warm-up (ensure + its embed probe); a 2nd register() must not spawn a 2nd warm-up"
 
 
 # ---------------------------------------------------------------------------

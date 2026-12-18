@@ -275,7 +275,22 @@ def _maybe_warm_onnx_daemon(ctx) -> None:
             except ImportError:
                 from perception import daemon_spawn as _ds
             _ds.ensure_daemon()
-            logger.info("its-in-your-head: ONNX connect warm-up ready")
+            # ensure_daemon proves PIPE + PING only; the ONNX session loads
+            # lazily on the first embed. A real one-token embed is the actual
+            # readiness proof (inference works, vectors non-degenerate) --
+            # "connect warm-up ready" used to overstate this.
+            try:
+                from .perception import worker_client as _wc
+            except ImportError:
+                from perception import worker_client as _wc
+            probe = _wc.get_shared_daemon_client().embed(["iwyh warmup"])
+            if probe.ok:
+                logger.info("its-in-your-head: ONNX warm-up verified "
+                            "(inference ok, dim=%s)", getattr(probe, "dim", None))
+            else:
+                logger.warning("its-in-your-head: ONNX warm-up UNVERIFIED "
+                               "(%s); encode() will fall back to Tier-0",
+                               getattr(probe, "failure", None))
         except Exception as exc:
             logger.warning("its-in-your-head: ONNX connect warm-up failed: %s", exc)
 

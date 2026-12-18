@@ -294,12 +294,50 @@ def test_stop_keeps_fresh_registry_entry(tmp_path, monkeypatch):
                         types.SimpleNamespace(PipeClient=lambda *a, **k: _FakePipe()))
 
     now_stamp = _time.strftime("%Y-%m-%dT%H:%M:%S")
+    # Before the shutdown the registry names the stopped owner (12345);
+    # after it a RACING respawn (99999) already wrote its own fresh entry.
+    entries = {"pre": {"pid": 12345, "started": now_stamp},
+                "post": {"pid": 99999, "started": now_stamp}}
+    _read_calls = {"done": False}
+    def _read(md):
+        key = "pre" if not _read_calls["done"] else "post"
+        _read_calls["done"] = True
+        return entries[key]
+    monkeypatch.setattr(ds, "_read_registry", _read)
+    writes = []
+    monkeypatch.setattr(ds, "_write_registry", lambda md, e: writes.append(e))
+    res = ds.daemon_control("stop")
+    assert res["ok"] is True
+    assert writes == [], "a fresh entry naming a DIFFERENT racing owner must survive a stop"
+
+def test_stop_clears_just_stopped_entry(tmp_path, monkeypatch):
+    """The registry still names the just-stopped pid (fresh or stale): that
+    is the dying owner's own record and must be cleared, otherwise the next
+    spawner waits out the 30s coalesce window on a pipe that will never
+    come up (2026-12-18 audit: stop kept any entry younger than 90s,
+    including the stopped owner's own)."""
+    from perception import daemon_spawn as ds
+    import time as _time
+
+    monkeypatch.setattr(ds, "shared_model_dir", lambda: tmp_path)
+    monkeypatch.setattr(ds, "pipe_is_reachable", lambda timeout_s=2.0: True)
+
+    class _FakePipe:
+        def connect(self, wait_s=15.0): pass
+        def request(self, req, timeout_s=60.0): return {"ok": True}
+        def close(self): pass
+    import types
+    monkeypatch.setattr(ds, "pipe_client",
+                        types.SimpleNamespace(PipeClient=lambda *a, **k: _FakePipe()))
+
+    now_stamp = _time.strftime("%Y-%m-%dT%H:%M:%S")
     monkeypatch.setattr(ds, "_read_registry", lambda md: {"pid": 12345, "started": now_stamp})
     writes = []
     monkeypatch.setattr(ds, "_write_registry", lambda md, e: writes.append(e))
     res = ds.daemon_control("stop")
     assert res["ok"] is True
-    assert writes == [], "fresh registry entry must survive a racing stop"
+    assert len(writes) == 1 and writes[0]["pid"] is None, \
+        "a registry entry naming the stopped owner itself must be cleared"
 
 def test_stop_clears_stale_registry(tmp_path, monkeypatch):
     """A STALE registry entry (or no entry) names a long-dead owner: the
@@ -390,6 +428,58 @@ def test_worker_self_register_writes_registry_atomically(tmp_path):
     # atomic replace leaves no temp litter
     leftovers = list((tmp_path / "onnx-workers").glob("daemon.json.*.tmp"))
     assert not leftovers, f"temp registry files left behind: {leftovers}"
+
+
+def test_embed_contract_worker_response_passes_client_parse(tmp_path, monkeypatch):
+    """The 2026-12-18 Tier-1 silent-failure regression, pinned end-to-end at
+    the protocol boundary: a SUCCESSFUL worker handle(embed) response must
+    parse through the shared-daemon client layer to EmbedResult(ok=True),
+    NOT be misclassified as a failure and fall back to Tier-0 vectors
+    stamped under Tier-1 labels. No model files, no pipes, no WMI: the
+    worker's REAL handle() produces the response (session laziness stubbed),
+    and the client's REAL parse logic consumes it.
+
+    This is the e2e link `Worker.handle(embed) -> pipe -> OnnxDaemonClient
+    .embed()` that CI was missing: the transport is faked only at the
+    pipe boundary, both sides' real logic run."""
+    import worker as _worker
+    from perception import worker_client as wc
+    from perception import daemon_spawn as ds
+
+    w = _worker.Worker.__new__(_worker.Worker)  # bypass __init__ (no model files)
+    w.model_version = "test-model@rev-test"
+    w.dim = 4
+    w._embed_one = lambda t: [0.1, 0.2, 0.3, 0.4]
+    resp = w.handle({"op": "embed", "texts": ["hello"], "request_id": "r1"})
+    # the worker side of the contract: success responses carry vectors + ok
+    assert resp.get("ok") is True
+    assert resp["vectors"] == [[0.1, 0.2, 0.3, 0.4]]
+    assert resp["dim"] == 4
+
+    class _FakePipe:
+        def request(self, req, timeout_s=60.0):
+            assert req["op"] == "embed"
+            return resp
+        def ping(self, timeout_s=10.0):
+            return {"ok": True, "model_version": w.model_version}
+        def close(self):
+            pass
+    monkeypatch.setattr(ds, "ensure_daemon", lambda: _FakePipe())
+    client = wc.OnnxDaemonClient()
+    result = client.embed(["hello"])
+    assert result.ok is True, \
+        f"successful embed must NOT fall back to Tier-0: {result.failure}"
+    assert result.vectors == [[0.1, 0.2, 0.3, 0.4]]
+    assert result.dim == 4
+    assert result.model_version == "test-model@rev-test"
+
+    # the failure side of the contract stays a failure
+    class _ErrPipe(_FakePipe):
+        def request(self, req, timeout_s=60.0):
+            return {"request_id": "r2", "error": "ValueError: unknown op"}
+    monkeypatch.setattr(ds, "ensure_daemon", lambda: _ErrPipe())
+    bad = wc.OnnxDaemonClient().embed(["hello"])
+    assert bad.ok is False and "unknown op" in str(bad.failure)
 
 
 @pytest.mark.skipif(not _IS_WIN, reason="run() requires the Win32 pipe server")
