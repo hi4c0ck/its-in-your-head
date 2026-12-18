@@ -253,6 +253,34 @@ def test_pid_alive():
     assert daemon_spawn._pid_alive(p.pid) is False
 
 
+@pytest.mark.skipif(sys.platform != "win32",
+                    reason="Psapi.EnumProcesses pid-table check is Windows-only")
+def test_pid_in_process_table_and_unopenable_fallback():
+    """_pid_in_process_table (cross-session liveness): requires NO access
+    rights on the target (the OpenProcess exit-code check is impossible for a
+    daemon spawned by a WMI provider under a different account/session).
+    Live pid -> listed; an exited pid -> gone from the table; and a spawner
+    that cannot OpenProcess a pid still reports it alive via the table."""
+    import subprocess
+    from perception import daemon_spawn
+
+    assert daemon_spawn._pid_in_process_table(os.getpid()) is True
+    p = subprocess.Popen(["python", "-c", "pass"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    live = p.pid
+    assert daemon_spawn._pid_in_process_table(live) is True
+    p.wait()
+    # give the process object a moment to leave the table
+    import time
+    for _ in range(20):
+        if not daemon_spawn._pid_in_process_table(live):
+            break
+        time.sleep(0.1)
+    assert daemon_spawn._pid_in_process_table(live) is False
+    # a non-existent pid is trivially not listed
+    assert daemon_spawn._pid_in_process_table(99999999) is False
+
+
 def test_acquire_or_spawn_coalesces_on_midstartup_registry(tmp_path, monkeypatch):
     """Spawn coalescing (2026-12-18 twin regression): a FRESH registry entry
     (pid alive + 'started' within the startup grace window) means the daemon

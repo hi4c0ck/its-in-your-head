@@ -295,6 +295,45 @@ def pipe_is_reachable(timeout_s: float = 2.0) -> bool:
         return False
 
 
+def _pid_in_process_table(pid: int) -> bool:
+    """Psapi.EnumProcesses membership: ALIVE if the pid appears in the
+    system pid table. Requires NO access rights on the target process,
+    which is exactly what makes it work cross-session / cross-account: a
+    WMI provider in a service session spawns the daemon under that
+    provider's account, and a user-session spawner cannot OpenProcess it
+    without SeDebug (handle=0) -- the exit-code check is then simply
+    unavailable, and pid-table membership (the pre-exit-code liveness
+    test) is the correct fallback. A truly dead pid is removed from the
+    table on exit.
+
+    Psapi (not Toolhelp32): the Toolhelp32 Process32First/W pair
+    misbehaves on this host (ERROR_MORE_DATA for both struct sizes,
+    2026-12-18) while EnumProcesses is the documented, snapshot-free
+    enumerator and verifies cleanly: live pid in, exited pid out."""
+    import ctypes
+    psapi = ctypes.windll.psapi
+    psapi.EnumProcesses.argtypes = [
+        ctypes.POINTER(ctypes.c_ulong),
+        ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong),
+    ]
+    BUF = 4096
+    arr = (ctypes.c_ulong * BUF)()
+    ptr = ctypes.cast(arr, ctypes.POINTER(ctypes.c_ulong))
+    needed = ctypes.c_ulong()
+    # The table may grow between calls: a truncated first pass re-queries
+    # with the reported need until it fits (bounded by BUF).
+    for _ in range(3):
+        if not psapi.EnumProcesses(ptr, BUF, ctypes.byref(needed)):
+            return False
+        if needed.value <= BUF * ctypes.sizeof(ctypes.c_ulong):
+            break
+    else:
+        return False
+    count = min(needed.value // ctypes.sizeof(ctypes.c_ulong), BUF)
+    return any(arr[i] == pid for i in range(count))
+
+
 def _pid_alive(pid) -> bool:
     """Cheap cross-process liveness check (no WMI): open the process handle
     AND verify its exit code is STILL_ACTIVE.
@@ -309,7 +348,17 @@ def _pid_alive(pid) -> bool:
     GetExitCodeProcess distinguishes STILL_ACTIVE from an exited process).
     A stale registry naming such a zombie would otherwise coalesce every
     spawner onto a pipe that will never come up.
-    """
+
+    CROSS-SESSION FALLBACK (2026-12-18, the repeated-twin root cause): a
+    WMI provider in a service session spawns the daemon under that
+    provider's account; a spawner in a different session/account cannot
+    OpenProcess it (handle=0, no SeDebug). The exit-code check is then
+    unavailable, and without a fallback _pid_alive reported the live owner
+    as 'dead' -> every spawner saw 'stale' and double-spawned (the 08:5x
+    waves: 'coalesce pid=31888 stale (age=9.2s)'). Fall back to
+    process-table membership: an unopenable-but-listed pid counts alive
+    (the bounded freshness-age guard still protects against the case where
+    it actually is gone)."""
     try:
         pid = int(pid)
     except (TypeError, ValueError):
@@ -324,7 +373,9 @@ def _pid_alive(pid) -> bool:
             k32 = ctypes.windll.kernel32
             handle = k32.OpenProcess(PROCESS_QUERY_INFORMATION, False, pid)
             if not handle:
-                return False
+                # Cross-session / cross-account: no access rights, the
+                # exit-code check is impossible -- table membership.
+                return _pid_in_process_table(pid)
             try:
                 code = ctypes.c_ulong(STILL_ACTIVE)
                 if not k32.GetExitCodeProcess(handle, ctypes.byref(code)):
@@ -399,10 +450,12 @@ def _acquire_or_spawn(model_dir: Path) -> int:
     # No 'started' stamp (legacy entry) is treated as coalescable when the pid
     # is alive: the conservative choice (wait <= 30 s) beats a duplicate spawn.
     age = _registry_start_age_s(reg)
-    if reg_pid and _pid_alive(reg_pid) and (age is None or age < _STARTUP_GRACE_S):
+    alive = bool(reg_pid) and _pid_alive(reg_pid)
+    if alive and (age is None or age < _STARTUP_GRACE_S):
         _dbg(f"ensure: coalesce pid={reg_pid} alive + fresh (age={age:.0f}s), pipe down -> WAIT (no second spawn)")
         return reg_pid
-    _dbg(f"ensure: coalesce pid={reg_pid} stale (age={age if age is not None else 'n/a'}s) -> SPAWN")
+    _dbg(f"ensure: coalesce pid={reg_pid} not-coalescable "
+         f"(age={age if age is not None else 'n/a'}s, alive={alive}) -> SPAWN")
     reg_pid = spawn_daemon_wmi()
     _write_registry(model_dir, {
         "pid": reg_pid, "session": _session_of_pid(reg_pid),
