@@ -39,6 +39,14 @@ BACKENDS = ("tier-0", "tier-1-onnx")
 # changes (which would require an embedder.py change + contract flag).
 TIER0_MODEL_VERSION = "tier0-sketch-v1"
 
+# Tier-0 backend name + fixed sketch dim, importable without instantiating the
+# backend. Used by the honest-provenance persistence and the versioned cleanup
+# migration to tell a Tier-0 sketch vector from a Tier-1 ONNX vector: in this
+# system the vector dim uniquely identifies the tier (sketch = TIER0_DIM,
+# ONNX MiniLM = 384), so a mislabeled row is detectable from its dim alone.
+TIER0_BACKEND = DEFAULT_BACKEND  # "tier-0"
+TIER0_DIM = embedder.DIM        # 256, the fixed sketch dim
+
 # Tier-1 pinned artifact (version-pinned; re-embed on any bump).
 # Decided model (plan P1): onnx-community ONNX export of the L12 multilingual
 # MiniLM — the L6 multilingual has no published ONNX artifacts. Revision is

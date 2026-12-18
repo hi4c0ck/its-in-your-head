@@ -37,6 +37,43 @@ logger = logging.getLogger(__name__)
 
 _BANKS = ("good", "friction", "objective_friction")
 
+# Honest provenance (v9, 2026-12-18 data-integrity release): a bank may hold
+# mixed-dim rows (a 256-d Tier-0 sketch accumulated in a Tier-1 down window +
+# the 384-d active ONNX). The dim uniquely identifies the tier in this system,
+# so a Tier-0-dim row persisted under the Tier-1 backend name is a lie. Tell
+# the two apart at the write boundary. Import the constants from perception,
+# with an inert fallback so this module stays importable where perception is
+# unavailable (tests / dashboard child).
+try:
+    try:
+        from ..perception import encoder as _encoder
+    except ImportError:  # pragma: no cover
+        from perception import encoder as _encoder  # type: ignore[no-redef]
+    _TIER0_BACKEND = getattr(_encoder, "TIER0_BACKEND", "tier-0")
+    _TIER0_DIM = int(getattr(_encoder, "TIER0_DIM", 256))
+    _TIER0_MODEL_VERSION = getattr(
+        _encoder, "TIER0_MODEL_VERSION", "tier0-sketch-v1")
+except Exception:  # pragma: no cover
+    _TIER0_BACKEND = "tier-0"
+    _TIER0_DIM = 256
+    _TIER0_MODEL_VERSION = "tier0-sketch-v1"
+
+
+def _honest_row_label(vec, backend, model_version):
+    """Per-row provenance: a Tier-0-dim (sketch) vector never persists under
+    the Tier-1 backend name. The dim is the tier's identity, so label the
+    sketch-dim rows with the Tier-0 identity and leave every other row with
+    the caller's (active encoder) label. Pure metadata -- it changes no
+    scoring, only makes the stored (backend, model_version) truthful."""
+    try:
+        dim = len(vec)
+    except TypeError:
+        dim = None
+    if dim == _TIER0_DIM:
+        return (str(_TIER0_BACKEND), _TIER0_MODEL_VERSION)
+    return (str(backend) if backend else None,
+            str(model_version) if model_version else None)
+
 
 # Vectors are stored at their NATIVE encoder dimension (256-d sketch or
 # 384-d Tier-1): nothing is downconverted on write, so no resolution is
@@ -105,10 +142,11 @@ def persist_tool_banks(store, tool: str, backend: str | None = None,
             for vec in banks.get(label, ()) or []:
                 packed = pack_vector(vec)
                 if packed is not None:
+                    # Honest per-row provenance: a Tier-0-dim sketch row must
+                    # not persist under the Tier-1 backend name (v9).
+                    bk, mv = _honest_row_label(vec, backend, model_version)
                     vectors.append(
-                        (str(tool), label, packed,
-                         str(backend) if backend else None,
-                         str(model_version) if model_version else None))
+                        (str(tool), label, packed, bk, mv))
         conn = _database.connect()
         try:
             _ensure_schema(conn)
@@ -131,6 +169,68 @@ def persist_tool_banks(store, tool: str, backend: str | None = None,
             "its-in-your-head: prototype bank persist failed for %s", tool)
 
 
+def purge_mislabeled_tier0(conn=None, db_path: str | None = None,
+                           take_backup: bool = True) -> dict:
+    """One-time versioned data cleanup (v9, 2026-12-18 data-integrity
+    release): delete stored PULSE rows that are Tier-0 sketch dim
+    (``TIER0_DIM`` = 256) but are NOT labeled ``tier-0`` -- i.e. they leaked
+    into the Tier-1 lane during an ONNX down window and were stamped with
+    the active ``tier-1-onnx`` name (or no name). A Tier-0-dim vector under
+    a Tier-1 label is a lie; the raw prompt text is never persisted, so it
+    cannot be re-embedded as a real Tier-1 vector -- the honest cleanup is
+    deletion.
+
+    Idempotent: a second run deletes 0 rows. Takes a timestamped backup of
+    the DB file first (skippable). Returns per-table deleted counts + the
+    backup path. Works on the live profile DB or an explicit ``db_path``
+    (tests)."""
+    import shutil
+    close_own = conn is None
+    if close_own:
+        conn = _database.connect()
+    if db_path is None and take_backup:
+        try:
+            db_path = str(_database.resolve_path())
+        except Exception:
+            db_path = None
+    backup = None
+    if db_path and take_backup:
+        try:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            backup = f"{db_path}.pre-tier0-purge-{stamp}"
+            shutil.copy2(db_path, backup)
+        except Exception:
+            logger.exception("its-in-your-head: tier-0 purge backup failed")
+    # Every derived-vector table that carries a (vector, backend) pair.
+    # length(vector)/4 = float32 count = the vector dim. A Tier-0-dim row
+    # that is not labeled tier-0 is a mislabeled Tier-1/Tier-0 leak.
+    deleted = {}
+    for table in ("pulse_prototypes", "pulse_capsules",
+                  "pulse_goal", "pulse_goal_history"):
+        try:
+            cur = conn.execute(
+                f"SELECT COUNT(*) FROM {table}"
+                f" WHERE length(vector) / 4 = ?"
+                f" AND COALESCE(backend, '') != ?",
+                (_TIER0_DIM, str(_TIER0_BACKEND)))
+            n = int(cur.fetchone()[0])
+            if n:
+                conn.execute(
+                    f"DELETE FROM {table}"
+                    f" WHERE length(vector) / 4 = ?"
+                    f" AND COALESCE(backend, '') != ?",
+                    (_TIER0_DIM, str(_TIER0_BACKEND)))
+            deleted[table] = n
+        except Exception:
+            # Table absent (pre-schema) or locked: not this table's fault.
+            deleted[table] = 0
+    conn.commit()
+    if close_own:
+        conn.close()
+    return {"deleted": deleted, "total": sum(deleted.values()),
+            "backup": backup}
+
+
 def persist_capsule(capsule: dict, cap: int) -> None:
     """Append one encoded activity capsule (vector + ts only — never the
     text payload fields) and prune per-tool rows past ``cap`` (newest
@@ -149,6 +249,10 @@ def persist_capsule(capsule: dict, cap: int) -> None:
     # unknown space).
     backend = capsule.get("backend")
     model_version = capsule.get("model_version")
+    # Honest per-row provenance (v9): a Tier-0-dim capsule vector must not
+    # persist under a Tier-1 backend name.
+    backend, model_version = _honest_row_label(
+        capsule["vector"], backend, model_version)
     relevance_blob = pack_vector(capsule.get("relevance_vector"))
     try:
         conn = _database.connect()

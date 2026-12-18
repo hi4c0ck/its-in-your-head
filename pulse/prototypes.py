@@ -27,6 +27,20 @@ except ImportError:  # pragma: no cover
     except ImportError:
         _cross_dim_cosine = None
 
+try:  # honest provenance (v9): the Tier-0 sketch dim + backend identity
+    try:
+        from ..perception import encoder as _encoder
+    except ImportError:  # pragma: no cover
+        from perception import encoder as _encoder  # type: ignore[no-redef]
+    _TIER0_DIM = int(getattr(_encoder, "TIER0_DIM", 256))
+    _TIER0_BACKEND = getattr(_encoder, "TIER0_BACKEND", "tier-0")
+    _TIER0_MODEL_VERSION = getattr(
+        _encoder, "TIER0_MODEL_VERSION", "tier0-sketch-v1")
+except Exception:  # pragma: no cover
+    _TIER0_DIM = 256
+    _TIER0_BACKEND = "tier-0"
+    _TIER0_MODEL_VERSION = "tier0-sketch-v1"
+
 # S4 task defaults (C4 keys; plugin.yaml is parent-owned — see flags).
 DEFAULT_PROTOTYPE_CAP = 8
 DEFAULT_MIN_LABELED = 3
@@ -165,6 +179,15 @@ class PrototypeStore:
         vec = list(vec)
         if provenance is None:
             provenance = self._provenance_of(capsule_or_vector)
+        # Honest provenance (v9): a Tier-0-dim sketch vector must never carry
+        # a Tier-1 backend name. The dim is the tier's identity: when the row
+        # is sketch-dim and the label is absent or claims an ONNX (Tier-1)
+        # backend, force the honest Tier-0 identity. A legitimate Tier-0
+        # label is left untouched.
+        if len(vec) == _TIER0_DIM:
+            _pb = provenance[0] if provenance else None
+            if _pb in (None, "") or "onnx" in str(_pb).lower():
+                provenance = (_TIER0_BACKEND, _TIER0_MODEL_VERSION)
         with self._lock:
             bank = self._bank(str(tool))
             if unique and vec in bank[label]:
