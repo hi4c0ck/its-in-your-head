@@ -334,66 +334,103 @@ def _pid_in_process_table(pid: int) -> bool:
     return any(arr[i] == pid for i in range(count))
 
 
-def _pid_alive(pid) -> bool:
-    """Cheap cross-process liveness check (no WMI): open the process handle
-    AND verify its exit code is STILL_ACTIVE.
+_TYPED_K32 = None
+
+
+def _kernel32_typed():
+    """A kernel32 handle with 64-bit-correct ctypes signatures, cached.
+
+    OpenProcess returns a HANDLE (void*, 64-bit). ctypes' default restype is
+    c_int, which truncates the handle to 32 bits: the liveness check is then
+    unreliable (a zeroed low word reads as 'no handle' for a live
+    cross-session owner). Declaring restype=c_void_p and the arg types makes
+    the probe trustworthy. Windows-only; the module-level cache + the
+    os.name guards keep this importable off Windows.
+    """
+    global _TYPED_K32
+    if _TYPED_K32 is None:
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.OpenProcess.argtypes = [
+            ctypes.c_uint,  # dwDesiredAccess
+            ctypes.c_int,   # bInheritHandle
+            ctypes.c_uint32,  # dwProcessId
+        ]
+        k32.GetExitCodeProcess.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_ulong),
+        ]
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        _TYPED_K32 = k32
+    return _TYPED_K32
+
+
+def _pid_state(pid) -> str:
+    """Classify a pid's liveness: 'ALIVE', 'DEAD', or 'UNKNOWN'.
 
     Used for spawn coalescing: a registry pid that is alive while the pipe is
     down means the daemon is mid-startup (model load 2-6 s) -- a second
     spawner must WAIT for the pipe, not double-spawn.
 
-    The exit-code check is the one that makes the coalesce signal trustworthy
-    on Windows: a TERMINATING process object stays openable for a window
-    (outstanding handles keep it in the table; MS documents that
-    GetExitCodeProcess distinguishes STILL_ACTIVE from an exited process).
-    A stale registry naming such a zombie would otherwise coalesce every
-    spawner onto a pipe that will never come up.
+    ALIVE/DEAD come from the exit-code check; UNKNOWN is the case the
+    previous two-valued _pid_alive conflated with DEAD and which drove the
+    repeated twin waves (2026-12-18, 'coalesce pid=31888 stale age=9.2s'):
+    a WMI provider in a service session spawns the daemon under that
+    provider's account, and a spawner in a different session/account cannot
+    OpenProcess it (access is checked against the process security
+    descriptor, not the session). OpenProcess then refuses even though the
+    process is alive. An access refusal is NOT evidence of exit, so it is
+    reported as UNKNOWN and the caller decides (fresh UNKNOWN coalesces with
+    a bounded wait; only a proven DEAD spawns).
 
-    CROSS-SESSION FALLBACK (2026-12-18, the repeated-twin root cause): a
-    WMI provider in a service session spawns the daemon under that
-    provider's account; a spawner in a different session/account cannot
-    OpenProcess it (handle=0, no SeDebug). The exit-code check is then
-    unavailable, and without a fallback _pid_alive reported the live owner
-    as 'dead' -> every spawner saw 'stale' and double-spawned (the 08:5x
-    waves: 'coalesce pid=31888 stale (age=9.2s)'). Fall back to
-    process-table membership: an unopenable-but-listed pid counts alive
-    (the bounded freshness-age guard still protects against the case where
-    it actually is gone)."""
+    The mask is PROCESS_QUERY_LIMITED_INFORMATION (0x1000): the narrowest
+    access that still permits GetExitCodeProcess, and the one most likely to
+    be granted cross-session/cross-account (the broad PROCESS_QUERY_
+    INFORMATION is the more likely to be refused).
+    """
     try:
         pid = int(pid)
     except (TypeError, ValueError):
-        return False
+        return "DEAD"
     if pid <= 0:
-        return False
+        return "DEAD"
     if os.name == "nt":
-        try:
-            import ctypes
-            PROCESS_QUERY_INFORMATION = 0x0400
-            STILL_ACTIVE = 259
-            k32 = ctypes.windll.kernel32
-            handle = k32.OpenProcess(PROCESS_QUERY_INFORMATION, False, pid)
-            if not handle:
-                # Cross-session / cross-account: no access rights, the
-                # exit-code check is impossible -- table membership.
-                return _pid_in_process_table(pid)
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        k32 = _kernel32_typed()
+        handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if handle:
             try:
                 code = ctypes.c_ulong(STILL_ACTIVE)
                 if not k32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                    return False
-                return code.value == STILL_ACTIVE
+                    return "DEAD"
+                return "ALIVE" if code.value == STILL_ACTIVE else "DEAD"
             finally:
                 k32.CloseHandle(handle)
-        except Exception:
-            return False
+        # OpenProcess refused (access): the exit-code check is impossible.
+        # Table membership separates 'still here' (UNKNOWN) from 'gone'
+        # (DEAD) without needing any access right on the target.
+        return "UNKNOWN" if _pid_in_process_table(pid) else "DEAD"
     try:
         os.kill(pid, 0)
-        return True
+        return "ALIVE"
     except ProcessLookupError:
-        return False
+        return "DEAD"
     except PermissionError:
-        return True
+        # Exists but is not ours: we cannot prove it dead -> UNKNOWN.
+        return "UNKNOWN"
     except OSError:
-        return False
+        return "DEAD"
+
+
+def _pid_alive(pid) -> bool:
+    """Coalescability, as the boolean callers (and existing tests) expect:
+    True for a pid that is NOT proven dead -- i.e. ALIVE or UNKNOWN; False
+    only for DEAD. A fresh UNKNOWN (access-refused but still in the table)
+    must coalesce, not spawn, because the refusal is not exit evidence."""
+    return _pid_state(pid) in ("ALIVE", "UNKNOWN")
 
 
 # How long ensure_daemon waits for a (mid-startup or freshly spawned) daemon's
@@ -450,12 +487,20 @@ def _acquire_or_spawn(model_dir: Path) -> int:
     # No 'started' stamp (legacy entry) is treated as coalescable when the pid
     # is alive: the conservative choice (wait <= 30 s) beats a duplicate spawn.
     age = _registry_start_age_s(reg)
-    alive = bool(reg_pid) and _pid_alive(reg_pid)
-    if alive and (age is None or age < _STARTUP_GRACE_S):
-        _dbg(f"ensure: coalesce pid={reg_pid} alive + fresh (age={age:.0f}s), pipe down -> WAIT (no second spawn)")
+    state = _pid_state(reg_pid) if reg_pid else "DEAD"
+    fresh = age is None or age < _STARTUP_GRACE_S
+    # Decision table (2026-12-18 audit): only a proven DEAD or a STALE entry
+    # spawns. A fresh entry that is ALIVE or UNKNOWN coalesces: UNKNOWN is an
+    # access refusal on a pid still in the table -- not exit evidence -- and
+    # waiting it out (bounded by the pipe wait) beats a duplicate spawn.
+    coalesce = fresh and state in ("ALIVE", "UNKNOWN")
+    if coalesce:
+        _dbg(f"ensure: coalesce pid={reg_pid} state={state} age="
+             f"{(f'{age:.0f}s' if age is not None else 'n/a')} -> WAIT "
+             f"(no second spawn)")
         return reg_pid
-    _dbg(f"ensure: coalesce pid={reg_pid} not-coalescable "
-         f"(age={age if age is not None else 'n/a'}s, alive={alive}) -> SPAWN")
+    _dbg(f"ensure: coalesce pid={reg_pid} state={state} age="
+         f"{(f'{age:.0f}s' if age is not None else 'n/a')} -> SPAWN")
     reg_pid = spawn_daemon_wmi()
     _write_registry(model_dir, {
         "pid": reg_pid, "session": _session_of_pid(reg_pid),

@@ -253,6 +253,45 @@ def test_pid_alive():
     assert daemon_spawn._pid_alive(p.pid) is False
 
 
+def test_pid_state_three_valued():
+    """_pid_state separates ALIVE / DEAD / UNKNOWN so an access refusal is
+    never conflated with a proven exit (the 2026-12-18 twin-wave root cause:
+    a live cross-session owner was read as 'dead' because OpenProcess
+    refused, and the old two-valued check had no UNKNOWN to express that).
+
+    - our own pid -> ALIVE
+    - 0 / negative / garbage / None -> DEAD (not a process at all)
+    - a live child -> ALIVE or UNKNOWN (a refusal is not death evidence),
+      and _pid_alive() reports it coalescable either way
+    - an exited child -> DEAD (exit code != STILL_ACTIVE, or gone from the
+      pid table)
+    """
+    from perception import daemon_spawn
+    import subprocess
+
+    assert daemon_spawn._pid_state(os.getpid()) == "ALIVE"
+    assert daemon_spawn._pid_state(0) == "DEAD"
+    assert daemon_spawn._pid_state(-1) == "DEAD"
+    assert daemon_spawn._pid_state(None) == "DEAD"
+    assert daemon_spawn._pid_state("garbage") == "DEAD"
+
+    p = subprocess.Popen(["python", "-c", "pass"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    live_state = daemon_spawn._pid_state(p.pid)
+    assert live_state in ("ALIVE", "UNKNOWN"), live_state
+    assert daemon_spawn._pid_alive(p.pid) is True
+    assert p.wait() == 0
+    # Give the process object a moment to leave the pid table, then it is a
+    # proven DEAD (exit code set / removed).
+    import time
+    for _ in range(40):
+        if daemon_spawn._pid_state(p.pid) == "DEAD":
+            break
+        time.sleep(0.1)
+    assert daemon_spawn._pid_state(p.pid) == "DEAD"
+    assert daemon_spawn._pid_alive(p.pid) is False
+
+
 @pytest.mark.skipif(sys.platform != "win32",
                     reason="Psapi.EnumProcesses pid-table check is Windows-only")
 def test_pid_in_process_table_and_unopenable_fallback():
@@ -571,6 +610,14 @@ def test_run_heartbeat_reasserts_on_serving(monkeypatch):
 
     fake_srv = _FakeSrv()
     monkeypatch.setattr(pipe_server, "_Server", lambda *a, **k: fake_srv)
+    # CI (Linux): bypass the Windows-only gate and the ownership probe so
+    # run() reaches the REAL heartbeat loop with the faked server + clock.
+    # _KERNEL32 is None off-Windows and would raise before the loop; the
+    # probe would touch the (absent) kernel32. Neither is what we're testing.
+    monkeypatch.setattr(pipe_server, "_KERNEL32", object())
+    monkeypatch.setattr(
+        pipe_server, "pipe_already_served",
+        lambda name, timeout_s=5.0: False)
 
     clock = {"now": 1000.0}
     real_sleep = time.sleep
