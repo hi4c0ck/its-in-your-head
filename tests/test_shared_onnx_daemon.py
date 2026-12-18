@@ -192,3 +192,40 @@ def test_onnx_daemon_client_singleton():
     assert a is b
     worker_client.reset_shared_daemon_client()
     assert worker_client.get_shared_daemon_client() is not a
+
+
+def test_worker_pipe_mode_self_exits_before_model_io(monkeypatch):
+    """Duplicate-spawn zombie fix (2026-12-18): in pipe mode worker.main()
+    must probe pipe ownership BEFORE any model I/O (verify_manifest / load)
+    and self-exit (rc=0) when a live owner is present.
+
+    Regression: a duplicate spawned by a spawner that does not share our
+    lock (e.g. a stale pre-LOCALAPPDATA host-child still on the old
+    gettempdir lock) ran the eager sha256 verify first and blocked forever
+    on the owner's open model-file handles -- never reaching run()'s
+    self-exit probe, so it lingered as a zombie twin until the owner died.
+
+    The stubbed probe also proves ordering: with the pipe 'free' the same
+    call falls through to Worker construction and fails on the bogus model
+    dir (rc=1) -- i.e. model I/O only happens when we may be the owner.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "iwyh_test_worker_mod", _OW_DIR / "worker.py")
+    assert spec is not None and spec.loader is not None
+    worker_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker_mod)
+
+    args = ["worker.py", "/nonexistent-iwyh-model",
+            "/nonexistent-iwyh-manifest.json",
+            "--pipe", "iwyh-test-worker-preprobe-" + uuid.uuid4().hex[:8]]
+
+    # Owned pipe: pre-probe self-exit; Worker is never constructed.
+    monkeypatch.setattr(pipe_server, "pipe_already_served", lambda name: True)
+    assert worker_mod.main(args) == 0
+
+    # Free pipe: pre-probe passes, Worker construction runs and fails on the
+    # bogus model dir (rc=1) -- model I/O happens only when we may be owner.
+    monkeypatch.setattr(pipe_server, "pipe_already_served", lambda name: False)
+    assert worker_mod.main(args) == 1

@@ -176,15 +176,31 @@ def main(argv: list[str]) -> int:
         print("usage: worker.py <model_dir> <manifest.json> "
               "[--pipe NAME] [--idle-exit MIN]", file=sys.stderr)
         return 2
+    if pipe_name:
+        # Shared-daemon mode. SINGLE-OWNER PRE-CHECK BEFORE ANY MODEL I/O:
+        # a duplicate spawn (two spawners that do not share a lock -- e.g. a
+        # stale pre-LOCALAPPDATA host-child still on the old gettempdir lock)
+        # must self-exit HERE, milliseconds after start, without touching the
+        # model files. If verify_manifest (sha256 of the model) ran first, a
+        # duplicate would block on the owner's open model-file handles
+        # (share-mode conflict after the owner's first embed) and linger as a
+        # zombie forever -- it could never reach run()'s probe to self-exit.
+        import pipe_server  # noqa: WPS433
+        if pipe_server.pipe_already_served(pipe_name):
+            print(f"iwyh: pipe {pipe_name!r} already served by a live daemon; "
+                  f"this duplicate is exiting before model I/O (single-owner)",
+                  file=sys.stderr)
+            return 0
     try:
         worker = Worker(model_dir, manifest)
     except Exception as exc:  # startup failure is reported on stderr, exit non-zero
         print(f"worker startup failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     if pipe_name:
-        # Shared-daemon mode: serve the same protocol over a multi-client
-        # named pipe. pipe_server is a sibling module in the onnx-worker dir
-        # (sys.path[0] when run as a script).
+        # Same named-pipe server for the shared-daemon mode (Option S).
+        # pipe_server is a sibling module in the onnx-worker dir (sys.path[0]
+        # when run as a script). run() re-probes ownership right before
+        # binding -- the second line of defence against the same race.
         import pipe_server  # noqa: WPS433
         return pipe_server.run(pipe_name, worker.handle, max_clients=16,
                                idle_exit_s=idle_exit_min * 60.0)

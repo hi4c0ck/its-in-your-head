@@ -42,6 +42,25 @@ DAEMON_IDLE_EXIT_MIN = 10
 # either. 0 off-Windows, where creationflags is ignored.
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
+# Same marker-gated debug as onnx-worker/pipe_server._dbg: when the marker
+# file exists, spawner decisions are appended to the shared log so a
+# multi-spawner race can be read back exactly (file, not env, survives WMI).
+_DBG_MARKER = os.path.join(
+    os.environ.get("LOCALAPPDATA", r"C:\Users\user\AppData\Local"),
+    "iwyh", "debug")
+_DBG_LOG = os.path.join(
+    os.environ.get("LOCALAPPDATA", r"C:\Users\user\AppData\Local"),
+    "iwyh", "daemon-debug.log")
+
+
+def _dbg(msg: str) -> None:
+    try:
+        if os.path.exists(_DBG_MARKER):
+            with open(_DBG_LOG, "a", encoding="utf-8") as f:
+                f.write(f"{time.time():.3f} pid={os.getpid()} {msg}\n")
+    except Exception:
+        pass
+
 _WORKER_PY = ROOT / "onnx-worker" / "worker.py"
 _MANIFEST = ROOT / "onnx" / "manifest.json"
 
@@ -280,21 +299,30 @@ def ensure_daemon() -> pipe_client.PipeClient:
     """Return a connected pipe client; guarded-spawn the daemon if absent."""
     model_dir = shared_model_dir()
     if pipe_is_reachable():
+        _dbg("ensure: fast-path reachable -> connect")
         c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
         c.connect(wait_s=15.0)
         return c
+    _dbg("ensure: fast-path UNREACHABLE -> lock")
     with _file_lock(model_dir):
+        _dbg("ensure: lock acquired -> double-check")
         if pipe_is_reachable():
+            _dbg("ensure: double-check reachable -> connect")
             c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
             c.connect(wait_s=15.0)
             return c
+        _dbg("ensure: double-check UNREACHABLE -> SPAWN")
         pid = spawn_daemon_wmi()
+        _dbg(f"ensure: spawned pid={pid}")
         # wait for the pipe to come up (model load 2-6 s + margin)
         deadline = time.monotonic() + 30.0
+        came_up = False
         while time.monotonic() < deadline:
             if pipe_is_reachable(timeout_s=1.0):
+                came_up = True
                 break
             time.sleep(0.2)
+        _dbg(f"ensure: wait-loop done came_up={came_up}")
         session = _session_of_pid(pid)
         _write_registry(model_dir, {
             "pid": pid, "session": session,
@@ -305,6 +333,7 @@ def ensure_daemon() -> pipe_client.PipeClient:
         })
         c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
         c.connect(wait_s=15.0)
+        _dbg("ensure: connected -> return")
         return c
 
 

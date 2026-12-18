@@ -30,6 +30,27 @@ from typing import Callable, Optional
 
 _IS_WINDOWS = (os.name == "nt")
 
+# --- debug instrumentation (marker-gated, zero cost when off) ---------------
+# When the marker file exists, both the spawners (daemon_spawn.ensure_daemon)
+# and the daemons (this module) append timestamped decision lines to the log.
+# This is how the 5-spawner double-daemon race was diagnosed: no env var
+# survives the WMI spawn, but a file on disk does.
+_DBG_MARKER = os.path.join(
+    os.environ.get("LOCALAPPDATA", r"C:\Users\user\AppData\Local"),
+    "iwyh", "debug")
+_DBG_LOG = os.path.join(
+    os.environ.get("LOCALAPPDATA", r"C:\Users\user\AppData\Local"),
+    "iwyh", "daemon-debug.log")
+
+
+def _dbg(msg: str) -> None:
+    try:
+        if os.path.exists(_DBG_MARKER):
+            with open(_DBG_LOG, "a", encoding="utf-8") as f:
+                f.write(f"{time.time():.3f} pid={os.getpid()} {msg}\n")
+    except Exception:
+        pass
+
 # --- constants --------------------------------------------------------------
 # Plain-integer Windows pipe constants (platform-independent to READ). The
 # ctypes kernel32 handle + argtypes/restype wiring is guarded so this module
@@ -271,7 +292,9 @@ def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
     if _KERNEL32 is None:
         raise RuntimeError(
             "the ONNX shared-daemon named-pipe server is Windows-only")
-    if pipe_already_served(pipe_name):
+    owned = pipe_already_served(pipe_name)
+    _dbg(f"run: probe pipe={pipe_name!r} owned={owned}")
+    if owned:
         # A live daemon already owns this pipe. This process is the duplicate
         # (the client-side ensure_daemon guard normally prevents this; two can
         # coexist only if both start while the pipe was free). Self-exit
@@ -282,9 +305,16 @@ def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
         return 0
     srv = _Server(pipe_name, handle_fn, max_clients=max_clients,
                   idle_exit_s=idle_exit_s)
-    srv.start()
+    try:
+        srv.start()
+    except Exception as exc:
+        _dbg(f"run: start() FAILED {exc!r} -> exit 1")
+        raise
+    _dbg(f"run: serving started (pool={max_clients}, idle_exit={idle_exit_s})")
     # Main thread waits until a stop signal (shutdown op or idle-exit).
     while not srv.stopped:
         time.sleep(0.25)
     srv.stop()
-    return 13 if srv.stopped else 0
+    code = 13 if srv.stopped else 0
+    _dbg(f"run: exit code={code}")
+    return code
