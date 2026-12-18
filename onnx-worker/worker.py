@@ -150,6 +150,37 @@ class Worker:
         raise ValueError(f"unknown op: {op!r}")
 
 
+def _self_register(model_dir: str, pipe_name: str, idle_exit_min: float) -> None:
+    """Owner-side registry write: the process that actually BOUND the pipe
+    records its own pid -- regardless of which spawner generation created it.
+
+    Old spawners (pre-coalescing) never write the registry themselves, so a
+    daemon they spawned owns the pipe while the registry stays stale; every
+    fresh spawner then reads a stale/absent entry and spawns a duplicate
+    twin. Writing from the owner (after a successful bind, temp+atomic
+    replace so readers never see a half-written file) makes the registry
+    authoritative for every spawner generation. Zombies that block before
+    run() never reach this point and leave the registry untouched.
+    """
+    import os
+
+    reg_dir = Path(model_dir) / "onnx-workers"
+    reg_dir.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "pid": os.getpid(),
+        "session": int(time.time()),
+        "pipe": pipe_name,
+        "idle_exit_min": idle_exit_min,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "model_dir": str(model_dir),
+    }
+    final = reg_dir / "daemon.json"
+    tmp = reg_dir / f"daemon.json.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(entry), encoding="utf-8")
+    os.replace(tmp, final)  # atomic on Windows
+    print(f"iwyh: owner pid={os.getpid()} registered -> {final}", file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
     args = list(argv[1:])
     model_dir = manifest = None
@@ -202,8 +233,10 @@ def main(argv: list[str]) -> int:
         # when run as a script). run() re-probes ownership right before
         # binding -- the second line of defence against the same race.
         import pipe_server  # noqa: WPS433
-        return pipe_server.run(pipe_name, worker.handle, max_clients=16,
-                               idle_exit_s=idle_exit_min * 60.0)
+        return pipe_server.run(
+            pipe_name, worker.handle, max_clients=16,
+            idle_exit_s=idle_exit_min * 60.0,
+            on_serving=lambda: _self_register(model_dir, pipe_name, idle_exit_min))
     for line in sys.stdin:
         line = line.strip()
         if not line:

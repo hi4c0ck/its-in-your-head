@@ -368,3 +368,58 @@ def test_acquire_or_spawn_spawns_on_dead_registry(tmp_path, monkeypatch):
     assert len(writes) == 1, "registry must be written immediately after spawn"
     assert writes[0]["pid"] == 4242
     assert writes[0]["session"] == "test-session"
+
+
+def test_worker_self_register_writes_registry_atomically(tmp_path):
+    """worker._self_register: the owner writes its own pid to the registry
+    (model_dir/onnx-workers/daemon.json) via temp-file + os.replace so
+    concurrent readers never observe a half-written file."""
+    import json as _json
+    import os as _os
+
+    import worker
+
+    worker._self_register(str(tmp_path), "iwyh-onnx", 10.0)
+    reg = tmp_path / "onnx-workers" / "daemon.json"
+    assert reg.is_file(), "registry file must exist after self-registration"
+    entry = _json.loads(reg.read_text(encoding="utf-8"))
+    assert entry["pid"] == _os.getpid()
+    assert entry["pipe"] == "iwyh-onnx"
+    assert entry["idle_exit_min"] == 10.0
+    assert str(tmp_path) in entry["model_dir"]
+    # atomic replace leaves no temp litter
+    leftovers = list((tmp_path / "onnx-workers").glob("daemon.json.*.tmp"))
+    assert not leftovers, f"temp registry files left behind: {leftovers}"
+
+
+@pytest.mark.skipif(not _IS_WIN, reason="run() requires the Win32 pipe server")
+def test_run_invokes_on_serving_after_bind(monkeypatch):
+    """pipe_server.run calls the on_serving hook exactly once, after a
+    successful bind (srv.start() returned) and before the wait loop --
+    the point at which this process is the authoritative pipe owner."""
+    calls: list[str] = []
+
+    class _FakeSrv:
+        def __init__(self, *a, **k):
+            self._done = False
+
+        def start(self):
+            calls.append("start")
+
+        @property
+        def stopped(self):
+            # first read after start(): end the wait loop immediately
+            self._done = True
+            return self._done
+
+        def stop(self):
+            calls.append("stop")
+
+    monkeypatch.setattr(pipe_server, "_Server", lambda *a, **k: _FakeSrv())
+    rc = pipe_server.run("test-pipe-x", _echo, max_clients=4,
+                         on_serving=lambda: calls.append("on_serving"))
+    # the fake reports stopped -> run() takes the idle-exit path (code 13,
+    # same clean-exit contract as the real daemon's 10-minute idle exit)
+    assert rc == 13
+    assert calls.index("start") < calls.index("on_serving")
+    assert calls.count("on_serving") == 1, "hook fires exactly once"

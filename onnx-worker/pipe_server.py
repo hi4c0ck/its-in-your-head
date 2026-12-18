@@ -287,8 +287,17 @@ class _Server:
 
 
 def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
-        max_clients: int = 16, idle_exit_s: float = 0.0) -> int:
-    """Blocking run; returns the process exit code (0 clean, 13 idle)."""
+        max_clients: int = 16, idle_exit_s: float = 0.0,
+        on_serving: Optional[Callable[[], None]] = None) -> int:
+    """Blocking run; returns the process exit code (0 clean, 13 idle).
+
+    ``on_serving`` is invoked exactly once, right after the pipe bind
+    succeeds and the server is live -- the point at which this process is
+    the authoritative owner. The worker uses it for owner-side registry
+    self-registration (see worker._self_register). Failures are non-fatal:
+    the daemon keeps serving; the next spawner wave will regenerate the
+    registry entry via the coalescing/freshness paths.
+    """
     if _KERNEL32 is None:
         raise RuntimeError(
             "the ONNX shared-daemon named-pipe server is Windows-only")
@@ -311,6 +320,11 @@ def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
         _dbg(f"run: start() FAILED {exc!r} -> exit 1")
         raise
     _dbg(f"run: serving started (pool={max_clients}, idle_exit={idle_exit_s})")
+    if on_serving is not None:
+        try:
+            on_serving()
+        except Exception as exc:  # non-fatal: serving continues, next wave regenerates
+            _dbg(f"run: on_serving hook failed {exc!r} (non-fatal)")
     # Main thread waits until a stop signal (shutdown op or idle-exit).
     while not srv.stopped:
         time.sleep(0.25)
