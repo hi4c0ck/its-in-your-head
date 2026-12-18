@@ -477,6 +477,7 @@ def daemon_control(action: str) -> dict:
     model_dir = shared_model_dir()
     action = (action or "").lower()
     if action in ("stop", "shutdown"):
+        _dbg(f"control: stop requested")
         if not pipe_is_reachable(timeout_s=1.5):
             return {"ok": True, "state": "not-running"}
         c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
@@ -487,13 +488,26 @@ def daemon_control(action: str) -> dict:
             pass
         finally:
             c.close()
-        _write_registry(model_dir, {"pid": None, "stopped": time.strftime("%Y-%m-%dT%H:%M:%S")})
+        # Only clear the registry if it does NOT already name a FRESHER owner
+        # than the one just asked to exit: a racing (re)spawn may have replaced
+        # the stopped owner while this call was in flight, and clobbering its
+        # fresh entry makes every later spawner see 'no owner' and spawn a
+        # duplicate (2026-12-18 twin seen repeatedly at app-restart waves).
+        reg = _read_registry(model_dir) or {}
+        age = _registry_start_age_s(reg)
+        if not (reg.get("pid") and age is not None and age < _STARTUP_GRACE_S):
+            _write_registry(model_dir, {"pid": None, "stopped": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            _dbg("control: registry cleared")
+        else:
+            _dbg(f"control: registry keeps fresh owner pid={reg.get('pid')} (age={age:.0f}s)")
         return {"ok": True, "state": "stopped"}
     if action in ("start", "connect", "reconnect"):
+        _dbg(f"control: {action} requested")
         client = ensure_daemon()
         return {"ok": True, "state": "running",
                 "pid": (_read_registry(model_dir) or {}).get("pid")}
     if action in ("restart", "force-respawn"):
+        _dbg(f"control: {action} requested")
         daemon_control("stop")
         # brief settle so the pipe is gone before we respawn
         for _ in range(20):

@@ -274,6 +274,60 @@ def test_acquire_or_spawn_coalesces_on_midstartup_registry(tmp_path, monkeypatch
     assert "write" not in events, "must not clobber the live registry entry"
 
 
+def test_stop_keeps_fresh_registry_entry(tmp_path, monkeypatch):
+    """A racing (re)spawn may replace the stopped owner mid-call: the stop
+    must NOT clobber a FRESH registry entry (pid + started within the
+    startup grace window) or every later spawner sees 'no owner' and
+    double-spawns (the repeated 2026-12-18 twin at app-restart waves)."""
+    from perception import daemon_spawn as ds
+    import time as _time
+
+    monkeypatch.setattr(ds, "shared_model_dir", lambda: tmp_path)
+    monkeypatch.setattr(ds, "pipe_is_reachable", lambda timeout_s=2.0: True)
+
+    class _FakePipe:
+        def connect(self, wait_s=15.0): pass
+        def request(self, req, timeout_s=60.0): return {"ok": True}
+        def close(self): pass
+    import types
+    monkeypatch.setattr(ds, "pipe_client",
+                        types.SimpleNamespace(PipeClient=lambda *a, **k: _FakePipe()))
+
+    now_stamp = _time.strftime("%Y-%m-%dT%H:%M:%S")
+    monkeypatch.setattr(ds, "_read_registry", lambda md: {"pid": 12345, "started": now_stamp})
+    writes = []
+    monkeypatch.setattr(ds, "_write_registry", lambda md, e: writes.append(e))
+    res = ds.daemon_control("stop")
+    assert res["ok"] is True
+    assert writes == [], "fresh registry entry must survive a racing stop"
+
+def test_stop_clears_stale_registry(tmp_path, monkeypatch):
+    """A STALE registry entry (or no entry) names a long-dead owner: the
+    stop must clear it so the next spawner spawns fresh instead of waiting
+    on a pipe that will not come up."""
+    from perception import daemon_spawn as ds
+    import time as _time
+
+    monkeypatch.setattr(ds, "shared_model_dir", lambda: tmp_path)
+    monkeypatch.setattr(ds, "pipe_is_reachable", lambda timeout_s=2.0: True)
+
+    class _FakePipe:
+        def connect(self, wait_s=15.0): pass
+        def request(self, req, timeout_s=60.0): return {"ok": True}
+        def close(self): pass
+    import types
+    monkeypatch.setattr(ds, "pipe_client",
+                        types.SimpleNamespace(PipeClient=lambda *a, **k: _FakePipe()))
+
+    stale_stamp = _time.strftime("%Y-%m-%dT%H:%M:%S", _time.localtime(_time.time() - 3600))
+    monkeypatch.setattr(ds, "_read_registry", lambda md: {"pid": 12345, "started": stale_stamp})
+    writes = []
+    monkeypatch.setattr(ds, "_write_registry", lambda md, e: writes.append(e))
+    res = ds.daemon_control("stop")
+    assert res["ok"] is True
+    assert len(writes) == 1 and writes[0]["pid"] is None
+
+
 def test_acquire_or_spawn_spawns_on_stale_registry(tmp_path, monkeypatch):
     """A STALE registry entry (old 'started' stamp, pid still briefly
     openable -- the idle-exited/dying/zombie owner window) must NOT coalesce:
