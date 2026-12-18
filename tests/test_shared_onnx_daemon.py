@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -513,3 +514,57 @@ def test_run_invokes_on_serving_after_bind(monkeypatch):
     assert rc == 13
     assert calls.index("start") < calls.index("on_serving")
     assert calls.count("on_serving") == 1, "hook fires exactly once"
+
+
+def test_run_heartbeat_reasserts_on_serving(monkeypatch):
+    """The on_serving hook (owner registry self-registration) re-fires every
+    5s while serving: a spawner's immediate post-spawn registry write can
+    land AFTER the owner's bind-time write and clobber it (2026-12-18
+    08:33 wave); the owner's periodic re-assert makes the registry converge
+    to the true pipe owner. Virtual clock: time.sleep advances 0.25s, so
+    ~22 loop iterations cover one 5s heartbeat window."""
+    import types
+
+    calls = []
+
+    class _FakeSrv:
+        def __init__(self, *a, **k):
+            self._stop = threading.Event()
+
+        def start(self):
+            calls.append("start")
+
+        @property
+        def stopped(self):
+            return self._stop.is_set()
+
+        def stop(self):
+            calls.append("stop")
+
+    fake_srv = _FakeSrv()
+    monkeypatch.setattr(pipe_server, "_Server", lambda *a, **k: fake_srv)
+
+    clock = {"now": 1000.0}
+    real_sleep = time.sleep
+
+    def _fake_sleep(s):
+        clock["now"] += s
+        # end the run once two heartbeat windows have passed
+        if clock["now"] >= 1000.0 + 11.0:
+            fake_srv._stop.set()
+
+    class _FakeTime:
+        time = staticmethod(lambda: clock["now"])
+        sleep = staticmethod(_fake_sleep)
+
+        def __getattr__(self, name):  # delegate strftime etc. to real time
+            return getattr(time, name)
+
+    monkeypatch.setattr(pipe_server, "time", _FakeTime())
+    rc = pipe_server.run("test-pipe-hb", _echo, max_clients=4,
+                          on_serving=lambda: calls.append("on_serving"))
+    assert rc == 13
+    # bind-time call + at least two 5s heartbeats over the 11s virtual run
+    assert calls.count("on_serving") >= 3, calls
+    assert calls.index("start") < calls.index("on_serving")
+

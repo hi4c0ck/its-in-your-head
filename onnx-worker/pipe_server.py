@@ -326,8 +326,23 @@ def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
         except Exception as exc:  # non-fatal: serving continues, next wave regenerates
             _dbg(f"run: on_serving hook failed {exc!r} (non-fatal)")
     # Main thread waits until a stop signal (shutdown op or idle-exit).
+    # The on_serving hook (owner-side registry self-registration) also
+    # re-asserts itself every 5s: spawners' immediate post-spawn registry
+    # writes can LAND AFTER the owner's bind-time write (a slow WMI return
+    # vs a fast model load) and clobber it (2026-12-18 08:33 wave: owner
+    # 24288 registered at +0.3s, zombie spawner's write at +0.4s won the
+    # race). The owner's periodic re-write makes the registry converge to
+    # the true pipe owner regardless of spawner write timing; a blocked
+    # zombie never reaches run() and therefore never writes.
+    last_heartbeat = time.time()
     while not srv.stopped:
         time.sleep(0.25)
+        if on_serving is not None and time.time() - last_heartbeat >= 5.0:
+            last_heartbeat = time.time()
+            try:
+                on_serving()
+            except Exception:
+                pass
     srv.stop()
     code = 13 if srv.stopped else 0
     _dbg(f"run: exit code={code}")
