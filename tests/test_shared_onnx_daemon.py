@@ -8,6 +8,7 @@ only checks the assembled command line.
 """
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import uuid
@@ -229,3 +230,50 @@ def test_worker_pipe_mode_self_exits_before_model_io(monkeypatch):
     # bogus model dir (rc=1) -- model I/O happens only when we may be owner.
     monkeypatch.setattr(pipe_server, "pipe_already_served", lambda name: False)
     assert worker_mod.main(args) == 1
+
+
+def test_pid_alive():
+    """Cross-process liveness: our own pid is alive; garbage / 0 / None are not."""
+    from perception import daemon_spawn
+    assert daemon_spawn._pid_alive(os.getpid()) is True
+    assert daemon_spawn._pid_alive(0) is False
+    assert daemon_spawn._pid_alive(-1) is False
+    assert daemon_spawn._pid_alive(None) is False
+    assert daemon_spawn._pid_alive("garbage") is False
+
+
+def test_acquire_or_spawn_coalesces_on_midstartup_registry(tmp_path, monkeypatch):
+    """Spawn coalescing (2026-12-18 twin regression): if the registry pid is
+    alive while the pipe is down, the daemon is mid-startup (another spawner
+    just released the lock) -> WAIT for its pipe, do NOT double-spawn and do
+    not clobber the live registry entry."""
+    from perception import daemon_spawn as ds
+
+    events: list[str] = []
+    monkeypatch.setattr(ds, "_read_registry", lambda md: {"pid": os.getpid()})
+    monkeypatch.setattr(ds, "spawn_daemon_wmi",
+                        lambda: events.append("spawn") or 4242)
+    monkeypatch.setattr(ds, "_write_registry",
+                       lambda md, entry: events.append("write"))
+    pid = ds._acquire_or_spawn(tmp_path)
+    assert pid == os.getpid()
+    assert "spawn" not in events, "must NOT double-spawn while the registry daemon is alive"
+    assert "write" not in events, "must not clobber the live registry entry"
+
+
+def test_acquire_or_spawn_spawns_on_dead_registry(tmp_path, monkeypatch):
+    """No live registry pid (absent / dead / stale) -> spawn and write the
+    registry THE MOMENT the WMI spawn returns, so concurrent spawners can
+    coalesce on it instead of spawning their own daemon."""
+    from perception import daemon_spawn as ds
+
+    writes: list[dict] = []
+    monkeypatch.setattr(ds, "_read_registry", lambda md: {"pid": 0})
+    monkeypatch.setattr(ds, "spawn_daemon_wmi", lambda: 4242)
+    monkeypatch.setattr(ds, "_session_of_pid", lambda pid: "test-session")
+    monkeypatch.setattr(ds, "_write_registry", lambda md, entry: writes.append(entry))
+    pid = ds._acquire_or_spawn(tmp_path)
+    assert pid == 4242
+    assert len(writes) == 1, "registry must be written immediately after spawn"
+    assert writes[0]["pid"] == 4242
+    assert writes[0]["session"] == "test-session"

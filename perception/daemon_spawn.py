@@ -295,6 +295,82 @@ def pipe_is_reachable(timeout_s: float = 2.0) -> bool:
         return False
 
 
+def _pid_alive(pid) -> bool:
+    """Cheap cross-process liveness check (no WMI): open the process handle.
+
+    Used for spawn coalescing: a registry pid that is alive while the pipe is
+    down means the daemon is mid-startup (model load 2-6 s) -- a second
+    spawner must WAIT for the pipe, not double-spawn.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x0800
+            k32 = ctypes.windll.kernel32
+            handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if handle:
+                k32.CloseHandle(handle)
+                return True
+            return False
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+# How long ensure_daemon waits for a (mid-startup or freshly spawned) daemon's
+# pipe to come up. Model load is 2-6 s; 30 s is a generous upper bound that
+# still bounds a sync caller.
+_DAEMON_STARTUP_WAIT_S = 30.0
+
+
+def _acquire_or_spawn(model_dir: Path) -> int:
+    """SINGLE-OWNER SPAWN COALESCING (called by the caller under the global
+    file lock): if the registry's pid is alive while the pipe is down, that
+    daemon is mid-startup (another spawner released the lock just before us)
+    -> WAIT for its pipe instead of double-spawning.
+
+    Regression (2026-12-18, 5:10:21 twin): at app restart N children warm up
+    near-simultaneously; the lock serializes their decisions, but the pipe
+    only goes live after verify+bind (~2-6 s), so every later spawner saw
+    'pipe down' + a stale registry (it was written only AFTER the 30 s wait
+    loop) and spawned again -- N-1 extra daemons, the extras zombie-blocking
+    on the owner's open model-file handles. The registry is now written the
+    moment the WMI spawn returns, so 'pid alive + pipe down' is detectable.
+    """
+    reg = _read_registry(model_dir) or {}
+    try:
+        reg_pid = int(reg.get("pid") or 0)
+    except (TypeError, ValueError):
+        reg_pid = 0
+    if reg_pid and _pid_alive(reg_pid):
+        _dbg(f"ensure: coalesce pid={reg_pid} alive, pipe down -> WAIT for pipe (no second spawn)")
+        return reg_pid
+    _dbg(f"ensure: coalesce pid={reg_pid} not live -> SPAWN")
+    reg_pid = spawn_daemon_wmi()
+    _write_registry(model_dir, {
+        "pid": reg_pid, "session": _session_of_pid(reg_pid),
+        "pipe": DAEMON_PIPE_NAME,
+        "idle_exit_min": DAEMON_IDLE_EXIT_MIN,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "model_dir": str(model_dir),
+    })
+    return reg_pid
+
+
 def ensure_daemon() -> pipe_client.PipeClient:
     """Return a connected pipe client; guarded-spawn the daemon if absent."""
     model_dir = shared_model_dir()
@@ -311,26 +387,14 @@ def ensure_daemon() -> pipe_client.PipeClient:
             c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
             c.connect(wait_s=15.0)
             return c
-        _dbg("ensure: double-check UNREACHABLE -> SPAWN")
-        pid = spawn_daemon_wmi()
-        _dbg(f"ensure: spawned pid={pid}")
+        _dbg("ensure: double-check UNREACHABLE -> coalesce-or-spawn")
+        _acquire_or_spawn(model_dir)
         # wait for the pipe to come up (model load 2-6 s + margin)
-        deadline = time.monotonic() + 30.0
-        came_up = False
+        deadline = time.monotonic() + _DAEMON_STARTUP_WAIT_S
         while time.monotonic() < deadline:
             if pipe_is_reachable(timeout_s=1.0):
-                came_up = True
                 break
             time.sleep(0.2)
-        _dbg(f"ensure: wait-loop done came_up={came_up}")
-        session = _session_of_pid(pid)
-        _write_registry(model_dir, {
-            "pid": pid, "session": session,
-            "pipe": DAEMON_PIPE_NAME,
-            "idle_exit_min": DAEMON_IDLE_EXIT_MIN,
-            "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "model_dir": str(model_dir),
-        })
         c = pipe_client.PipeClient(DAEMON_PIPE_NAME)
         c.connect(wait_s=15.0)
         _dbg("ensure: connected -> return")
