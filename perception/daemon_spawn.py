@@ -336,6 +336,27 @@ def _pid_alive(pid) -> bool:
 # still bounds a sync caller.
 _DAEMON_STARTUP_WAIT_S = 30.0
 
+# A registry entry younger than this = its daemon is MID-STARTUP (another
+# spawner just released the lock, model load in progress) -> coalesce (wait).
+# Older + pid openable = an idle-exited / dying / zombie owner's stale entry
+# -> spawn, do not wait on a pipe that will not come up on its own.
+# (A terminating process stays openable on Windows for a window, so liveness
+# alone is NOT the signal -- 2026-12-18 06:03 twin: both spawners saw the
+# just-idle-exited registry pid as 'alive' and waited; nobody spawned.)
+_STARTUP_GRACE_S = 90.0
+
+
+def _registry_start_age_s(reg: dict) -> Optional[float]:
+    """Age (s) of the registry entry's 'started' stamp; None if absent/undated."""
+    ts = reg.get("started")
+    if not ts:
+        return None
+    try:
+        started = time.mktime(time.strptime(str(ts), "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return None
+    return time.time() - started
+
 
 def _acquire_or_spawn(model_dir: Path) -> int:
     """SINGLE-OWNER SPAWN COALESCING (called by the caller under the global
@@ -356,10 +377,18 @@ def _acquire_or_spawn(model_dir: Path) -> int:
         reg_pid = int(reg.get("pid") or 0)
     except (TypeError, ValueError):
         reg_pid = 0
-    if reg_pid and _pid_alive(reg_pid):
-        _dbg(f"ensure: coalesce pid={reg_pid} alive, pipe down -> WAIT for pipe (no second spawn)")
+    # Coalesce only for a FRESH entry: pid alive AND 'started' within the
+    # startup grace window (= the daemon is mid-model-load right now). A stale
+    # entry (old started stamp) names an idle-exited/dying/zombie owner whose
+    # process may still be briefly openable -- waiting on it would stall every
+    # spawner for 30 s on a pipe that will not come up (2026-12-18 06:03 twin).
+    # No 'started' stamp (legacy entry) is treated as coalescable when the pid
+    # is alive: the conservative choice (wait <= 30 s) beats a duplicate spawn.
+    age = _registry_start_age_s(reg)
+    if reg_pid and _pid_alive(reg_pid) and (age is None or age < _STARTUP_GRACE_S):
+        _dbg(f"ensure: coalesce pid={reg_pid} alive + fresh (age={age:.0f}s), pipe down -> WAIT (no second spawn)")
         return reg_pid
-    _dbg(f"ensure: coalesce pid={reg_pid} not live -> SPAWN")
+    _dbg(f"ensure: coalesce pid={reg_pid} stale (age={age if age is not None else 'n/a'}s) -> SPAWN")
     reg_pid = spawn_daemon_wmi()
     _write_registry(model_dir, {
         "pid": reg_pid, "session": _session_of_pid(reg_pid),

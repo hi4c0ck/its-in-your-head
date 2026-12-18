@@ -243,14 +243,17 @@ def test_pid_alive():
 
 
 def test_acquire_or_spawn_coalesces_on_midstartup_registry(tmp_path, monkeypatch):
-    """Spawn coalescing (2026-12-18 twin regression): if the registry pid is
-    alive while the pipe is down, the daemon is mid-startup (another spawner
-    just released the lock) -> WAIT for its pipe, do NOT double-spawn and do
-    not clobber the live registry entry."""
+    """Spawn coalescing (2026-12-18 twin regression): a FRESH registry entry
+    (pid alive + 'started' within the startup grace window) means the daemon
+    is mid-startup (another spawner just released the lock) -> WAIT for its
+    pipe, do NOT double-spawn and do not clobber the live registry entry."""
     from perception import daemon_spawn as ds
+    import time as _time
 
+    started_now = _time.strftime("%Y-%m-%dT%H:%M:%S")
     events: list[str] = []
-    monkeypatch.setattr(ds, "_read_registry", lambda md: {"pid": os.getpid()})
+    monkeypatch.setattr(ds, "_read_registry",
+                        lambda md: {"pid": os.getpid(), "started": started_now})
     monkeypatch.setattr(ds, "spawn_daemon_wmi",
                         lambda: events.append("spawn") or 4242)
     monkeypatch.setattr(ds, "_write_registry",
@@ -259,6 +262,30 @@ def test_acquire_or_spawn_coalesces_on_midstartup_registry(tmp_path, monkeypatch
     assert pid == os.getpid()
     assert "spawn" not in events, "must NOT double-spawn while the registry daemon is alive"
     assert "write" not in events, "must not clobber the live registry entry"
+
+
+def test_acquire_or_spawn_spawns_on_stale_registry(tmp_path, monkeypatch):
+    """A STALE registry entry (old 'started' stamp, pid still briefly
+    openable -- the idle-exited/dying/zombie owner window) must NOT coalesce:
+    waiting on it stalls every spawner 30 s on a pipe that will not come up.
+    The 2026-12-18 06:03 twin: both spawners saw the just-idle-exited pid as
+    'alive' and waited; nobody spawned. Freshness is the distinguishing signal.
+    """
+    from perception import daemon_spawn as ds
+    import time as _time
+
+    # 'started' an hour ago: pid (this process) is alive, entry is stale.
+    stale_started = _time.strftime("%Y-%m-%dT%H:%M:%S",
+                                   _time.localtime(_time.time() - 3600))
+    monkeypatch.setattr(ds, "_read_registry",
+                        lambda md: {"pid": os.getpid(), "started": stale_started})
+    monkeypatch.setattr(ds, "spawn_daemon_wmi", lambda: 4242)
+    monkeypatch.setattr(ds, "_session_of_pid", lambda pid: "test-session")
+    writes: list[dict] = []
+    monkeypatch.setattr(ds, "_write_registry", lambda md, entry: writes.append(entry))
+    pid = ds._acquire_or_spawn(tmp_path)
+    assert pid == 4242, "stale registry must fall through to the spawn branch"
+    assert len(writes) == 1 and writes[0]["pid"] == 4242
 
 
 def test_acquire_or_spawn_spawns_on_dead_registry(tmp_path, monkeypatch):
