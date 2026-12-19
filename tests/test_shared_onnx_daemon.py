@@ -149,6 +149,72 @@ def test_stop_reason_external_and_first_wins():
         "a later stop() must not clobber an already-recorded reason"
 
 
+@_SKIP_NO_WIN
+def test_owner_lock_single_instance(monkeypatch):
+    """Named-mutex early claim: the first creator gets "owner" and a later
+    duplicate for the same pipe sees ERROR_ALREADY_EXISTS -> "duplicate"
+    (must exit before any model I/O). Uses a unique pipe name so it never
+    clashes with a live owner or another test."""
+    import worker
+
+    monkeypatch.setattr(worker, "_owner_lock_handle", None)
+    name = "iwyh-test-ownerlock-" + uuid.uuid4().hex[:8]
+    assert worker._acquire_owner_lock(name) == "owner", \
+        "the first creator must win the owner lock"
+    # The first handle is still open (module global), so a second acquire for
+    # the same pipe finds the mutex already created -> duplicate.
+    assert worker._acquire_owner_lock(name) == "duplicate", \
+        "a duplicate acquire must see ERROR_ALREADY_EXISTS -> 'duplicate'"
+
+
+@_SKIP_NO_WIN
+def test_owner_lock_multiprocess_barrier():
+    """Pre-model-I/O single-owner guarantee: N workers that claim the owner
+    lock SIMULTANEOUSLY must yield exactly one "owner" (which proceeds to
+    Worker()/verify_manifest) and N-1 "duplicate" exits -- never an unguarded
+    "claim-failed" and never two owners. After the winner's handle is
+    released, a fresh process can claim again. The existing concurrent-spawner
+    and post-bind tests do not establish this pre-I/O barrier."""
+    import subprocess
+
+    name = "iwyh-test-barrier-" + uuid.uuid4().hex[:8]
+    script = (
+        "import sys; sys.path.insert(0, %r); import worker; "
+        "s = worker._acquire_owner_lock(sys.argv[1]); "
+        "print(s, flush=True); "
+        "import time; time.sleep(30) if s == 'owner' else None"
+    ) % str(_OW_DIR)
+
+    def spawn():
+        return subprocess.Popen([sys.executable, "-c", script, name],
+                                stdout=subprocess.PIPE, text=True,
+                                encoding="utf-8")
+
+    procs = [spawn() for _ in range(4)]
+    late = None
+    try:
+        statuses = [p.stdout.readline().strip() for p in procs]
+        assert statuses.count("owner") == 1, \
+            f"exactly one worker must win the claim, got {statuses}"
+        assert all(s in ("owner", "duplicate") for s in statuses), \
+            f"the claim must never be unguarded (no claim-failed), got {statuses}"
+        # Terminate -> the OS closes the winner's handle -> the Global\ mutex
+        # is destroyed, so a fresh process can claim it.
+        for p in procs:
+            p.terminate()
+            p.wait(timeout=15)
+        late = spawn()
+        late_status = late.stdout.readline().strip()
+        assert late_status == "owner", \
+            f"a fresh process must claim after the holder dies, got {late_status!r}"
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+        if late is not None and late.poll() is None:
+            late.kill()
+
+
 def test_daemon_spawn_cmdline_shape():
     """build_daemon_cmdline() must assemble the exact WMI command line
     (windowless launcher + worker.py + shared model dir + manifest + pipe

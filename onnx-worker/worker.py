@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -182,6 +183,104 @@ def _self_register(model_dir: str, pipe_name: str, idle_exit_min: float) -> None
     print(f"iwyh: owner pid={os.getpid()} registered -> {final}", file=sys.stderr)
 
 
+# The single-owner named-mutex handle. Held at module scope for the process
+# lifetime so the Global\ mutex stays claimed while the owner serves; when the
+# owner exits the OS closes this handle and the mutex is destroyed, so the
+# next owner claims it fresh.
+_owner_lock_handle = None
+
+
+def _owner_lock_dacl():
+    """SECURITY_ATTRIBUTES granting World (WD) MUTEX_ALL_ACCESS (SDDL), so a
+    contender in ANY session / identity can open the existing Global\\ mutex
+    and observe ``ERROR_ALREADY_EXISTS``. The mutex is a claim signal, not a
+    security boundary, so a World grant is safe. Returns ``(sa, sd_handle)``
+    or ``(None, None)`` if the SD cannot be built (caller falls back to
+    default security + fail-closed).
+
+    SECURITY TRADE-OFF (documented, accepted): because the DACL grants World
+    (WD) MUTEX_ALL_ACCESS on a ``Global\\`` object, ANY local user -- not just
+    the spawner/worker -- can pre-create or hold ``Global\\iwyh-onnx-...`` and
+    thereby make this worker observe ``duplicate``/``claim-failed`` and refuse
+    to start. That is a local denial-of-service surface: a second user on the
+    box can block this model daemon. We intentionally do NOT narrow the grant
+    to the spawner+worker identities, because the WMI spawner may run in a
+    different session/token than the worker; narrowing would make the cross-
+    identity contender hit access-denial instead of a clean ERROR_ALREADY_
+    EXISTS and would reopen the exact visibility problem the World grant
+    solves. The accepted posture is fail-closed: a blocked/denied claim means
+    "no owner starts" (bounded, recoverable -- next idle cycle retries),
+    never "two owners run" (the two-holder RAM/G2 hazard this guard exists to
+    prevent)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class _SA(ctypes.Structure):
+        _fields_ = [
+            ("nLength", wintypes.DWORD),
+            ("lpSecurityDescriptor", ctypes.c_void_p),
+            ("bInheritHandle", wintypes.BOOL),
+        ]
+
+    p_sd = ctypes.c_void_p()
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    conv = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    conv.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                     ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    conv.restype = wintypes.BOOL
+    # D: = DACL; (A;;0x1F0001;;;WD) = allow World MUTEX_ALL_ACCESS.
+    if not conv("D:(A;;0x1F0001;;;WD)", 1, ctypes.byref(p_sd), None):
+        return None, None
+    sa = _SA()
+    sa.nLength = ctypes.sizeof(_SA)
+    sa.lpSecurityDescriptor = p_sd
+    sa.bInheritHandle = False
+    return sa, p_sd
+
+
+def _acquire_owner_lock(pipe_name: str) -> str:
+    """Claim the named single-owner mutex for this daemon pipe, BEFORE any
+    model I/O. Returns ``"owner"`` (proceed), ``"duplicate"`` (another owner
+    holds it -> exit) or ``"claim-failed"`` (could not claim -> FAIL CLOSED,
+    exit). This is the deterministic early claim that closes the
+    simultaneous-spawn burst the ``pipe_already_served`` probe leaves open:
+    two workers can both probe "not served" before either binds and both
+    would otherwise run the expensive manifest verification before the pipe's
+    FIRST-INSTANCE flag rejects the loser at bind time. Keyed by the pipe
+    identity, in the ``Global\\`` namespace so a cross-session spawner is
+    covered, with a World DACL so cross-identity contenders cleanly see
+    ``ERROR_ALREADY_EXISTS``.
+    """
+    global _owner_lock_handle
+    if os.name != "nt":
+        # No named mutexes outside Windows; the pipe probe + registry remain
+        # the guards. Keep the module importable on Linux.
+        _owner_lock_handle = True
+        return "owner"
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateMutexW
+    create.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    create.restype = wintypes.HANDLE
+    kernel32.LocalFree.argtypes = [wintypes.LPVOID]
+    kernel32.LocalFree.restype = wintypes.LPVOID
+
+    sa, sd_handle = _owner_lock_dacl()
+    handle = create(ctypes.byref(sa) if sa is not None else None,
+                    False, f"Global\\iwyh-onnx-{pipe_name}")
+    if sd_handle:
+        kernel32.LocalFree(sd_handle)  # the kernel now owns the SD buffer
+    if handle is None:
+        return "claim-failed"  # FAIL CLOSED: never proceed without the claim
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        kernel32.CloseHandle(handle)
+        return "duplicate"
+    _owner_lock_handle = handle
+    return "owner"
+
+
 def main(argv: list[str]) -> int:
     args = list(argv[1:])
     model_dir = manifest = None
@@ -223,6 +322,26 @@ def main(argv: list[str]) -> int:
                   f"this duplicate is exiting before model I/O (single-owner)",
                   file=sys.stderr)
             return 0
+        # EARLY SINGLE-OWNER CLAIM (the deterministic backstop): the probe
+        # above has a TOCTOU window (two spawners can both see "not served"
+        # before either binds), so both would otherwise run the expensive
+        # manifest verification before the pipe's FIRST-INSTANCE flag rejects
+        # the loser at bind time. The mutex claims the single-owner slot HERE,
+        # before any model I/O: "duplicate" -> exit (another owner holds it);
+        # "claim-failed" -> FAIL CLOSED, exit (never verify the model
+        # unguarded). The pipe's FILE_FLAG_FIRST_PIPE_INSTANCE remains the
+        # independent final arbiter at bind time.
+        claim = _acquire_owner_lock(pipe_name)
+        if claim == "duplicate":
+            print(f"iwyh: owner lock for {pipe_name!r} already held by a live "
+                  f"daemon; this duplicate is exiting before model I/O "
+                  f"(single-owner mutex)", file=sys.stderr)
+            return 0
+        if claim == "claim-failed":
+            print(f"iwyh: could not claim the owner lock for {pipe_name!r}; "
+                  f"failing closed before model I/O (single-owner, fail-closed)",
+                  file=sys.stderr)
+            return 1
     try:
         worker = Worker(model_dir, manifest)
     except Exception as exc:  # startup failure is reported on stderr, exit non-zero

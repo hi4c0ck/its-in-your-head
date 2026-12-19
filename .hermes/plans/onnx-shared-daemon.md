@@ -137,6 +137,41 @@ Guarantee G1), NOT an external shutdown loop; the only `shutdown-request` lines
 in the log are test-origin. The transient 4–6 min short-lived owners were the
 gateway-restart churn window, since settled.
 
+## Single-owner early claim (named-mutex guard, 2026-12-19)
+The `pipe_already_served` probe in `worker.py main()` has a TOCTOU window in a
+**simultaneous-spawn burst**: two WMI spawners can both read "not served" before
+either binds, and both would then run the expensive `verify_manifest` before the
+pipe's `FILE_FLAG_FIRST_PIPE_INSTANCE` (kept as the final independent arbiter)
+rejects the loser at bind time. To close that **pre-model-I/O** window,
+`worker.py` now claims a **`Global\` named mutex** (`Global\iwyh-onnx-<pipe>`)
+**before** `Worker()` / `verify_manifest()`:
+- Keyed by the **pipe identity** (not the model hash) — the pipe *is* the
+  ownership identity; no model-file I/O happens to build the name.
+- **First creator owns** it for the process lifetime (module-global handle);
+  every later contender sees `ERROR_ALREADY_EXISTS` → `"duplicate"` → exits
+  before any model I/O. Process death releases the claim (OS closes the handle
+  → the mutex is destroyed), so a replacement claims fresh.
+- `CreateMutex` returns nothing / access-denied → `"claim-failed"` → **fail
+  closed** (never proceed into model verification unguarded).
+- `FILE_FLAG_FIRST_PIPE_INSTANCE` remains the independent final arbiter at bind
+  time, so the mutex is a redundant safety layer, not the sole guarantee.
+- **Test:** `test_owner_lock_multiprocess_barrier` launches N workers
+  simultaneously and asserts **exactly one** enters the claim (`"owner"`) and
+  N-1 exit (`"duplicate"`), plus that a fresh process re-claims after the holder
+  dies. Windows-gated (`@_SKIP_NO_WIN`), runs on the `windows-latest` CI legs.
+
+**Documented security trade-off (accepted):** the claim uses a `Global\` mutex
+with a **World (WD) `MUTEX_ALL_ACCESS`** DACL (SDDL
+`D:(A;;0x1F0001;;;WD)`) so a cross-session / cross-identity WMI spawner can open
+the existing mutex and cleanly observe `ERROR_ALREADY_EXISTS`. The consequence:
+a **different local user** can pre-create `Global\iwyh-onnx-...` and block this
+worker (local DoS surface). We deliberately do **not** narrow the grant to the
+spawner+worker identities — that would turn a cross-identity duplicate into an
+access-denial and reopen the visibility problem — the accepted posture is
+fail-closed: a blocked claim means *no owner starts* (bounded, retried next idle
+cycle), never *two owners run* (the G2 two-holder RAM hazard this guard
+prevents). See `worker.py:_owner_lock_dacl` for the full note.
+
 ## Remaining manual steps (owner)
 1. Flip `perception.onnx_shared_daemon=true` (POST `/settings` or
    `/onnx-control {action:start}`) and restart-all.
