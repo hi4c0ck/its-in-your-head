@@ -99,6 +99,13 @@ if _IS_WINDOWS:
         ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
     ]
     _KERNEL32.WriteFile.restype = wintypes.BOOL
+    # Named-pipe client attribution: resolve the PID of the process connected
+    # to a pipe instance. Used to record WHICH client sent a shutdown op, so
+    # a stop is attributable from the log rather than inferred from exit code.
+    _KERNEL32.GetNamedPipeClientProcessId.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
+    ]
+    _KERNEL32.GetNamedPipeClientProcessId.restype = wintypes.BOOL
     _KERNEL32.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
     _KERNEL32.WaitNamedPipeW.restype = wintypes.BOOL
     _KERNEL32.GetLastError.restype = wintypes.DWORD
@@ -112,6 +119,18 @@ else:
 
 def _pipe_name(name: str) -> str:
     return name if name.startswith("\\\\.") else f"\\\\.\\pipe\\{name.lstrip(chr(92))}"
+
+
+# The shared ONNX daemon pipe (matches perception.worker_client.DAEMON_PIPE_NAME).
+# Stop-reason diagnostic lines are written to the shared debug log ONLY for this
+# production pipe, so test _Server instances (iwyh-test-*) stay out of it --
+# attribution then never depends on filtering test pids by hand.
+_PRODUCTION_PIPE = "iwyh-onnx"
+
+
+def _is_production_pipe(pipe_name: str) -> bool:
+    """True when this is the shared daemon pipe (not a test ``iwyh-test-*`` pipe)."""
+    return pipe_name.endswith(_PRODUCTION_PIPE)
 
 
 def pipe_already_served(name: str, timeout_s: float = 5.0) -> bool:
@@ -171,6 +190,15 @@ class _Server:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._handles: list[int] = []
+        # First-stop attribution: the reason that FIRST set the stop event,
+        # so a clean stop is attributable from the log (exit code 13 is
+        # shared by idle/shutdown/external and cannot distinguish them on its
+        # own). Only the first setter wins; later stop() calls are no-ops.
+        self._stop_reason: Optional[str] = None
+        self._stop_client_pid: Optional[int] = None
+        # Write stop-reason diagnostics to the shared log only for the
+        # production pipe; test instances (iwyh-test-*) stay out of it.
+        self._logs_stops = _is_production_pipe(pipe_name)
 
     # -- instance creation ---------------------------------------------------
     def _create_instance(self, first: bool) -> int:
@@ -219,7 +247,15 @@ class _Server:
                 self._last_activity = time.monotonic()
                 resp = self.handle_fn(req)
                 if resp is None:
-                    # shutdown requested -> stop the whole server
+                    # shutdown requested -> stop the whole server. Record the
+                    # first stop reason + the requesting client's PID so a
+                    # stop is attributable from the log (not from exit code).
+                    if self._stop_reason is None:
+                        self._stop_reason = "shutdown-request"
+                        self._stop_client_pid = self._client_pid(h)
+                        if self._logs_stops:
+                            _dbg(f"run: stop reason=shutdown-request "
+                                 f"client_pid={self._stop_client_pid}")
                     self._stop.set()
                     break
                 out = (json.dumps(resp) + "\n").encode("utf-8")
@@ -263,12 +299,34 @@ class _Server:
             off += got.value
         return True
 
+    def _client_pid(self, h: int) -> Optional[int]:
+        """PID of the process connected to this pipe instance, or None.
+
+        Best-effort attribution for a shutdown request: tells us WHICH client
+        stopped the daemon so the stop is a fact in the log, not an inference
+        from the shared exit code. Off-Windows / failed call -> None.
+        """
+        if _KERNEL32 is None:
+            return None
+        try:
+            pid = wintypes.DWORD(0)
+            if _KERNEL32.GetNamedPipeClientProcessId(h, ctypes.byref(pid)):
+                return int(pid.value)
+        except Exception:
+            pass
+        return None
+
     def _idle_watchdog(self) -> None:
         # Check every 30 s; stop when idle for idle_exit_s.
         interval = min(30.0, self.idle_exit_s)
         while not self._stop.is_set():
             time.sleep(interval)
             if (time.monotonic() - self._last_activity) >= self.idle_exit_s:
+                if self._stop_reason is None:
+                    self._stop_reason = "idle-watchdog"
+                    if self._logs_stops:
+                        _dbg(f"run: stop reason=idle-watchdog "
+                             f"(idle>={self.idle_exit_s:.0f}s)")
                 self._stop.set()
                 return
 
@@ -279,6 +337,10 @@ class _Server:
         # threads are daemons, so when the process exits the OS closes every
         # handle and kills the blocked threads. For the daemon use-case
         # (run/main returns -> process exits) that is exactly the clean path.
+        if self._stop_reason is None:
+            self._stop_reason = "external-stop"
+            if self._logs_stops:
+                _dbg("run: stop reason=external-stop (stop() called)")
         self._stop.set()
 
     @property
@@ -289,7 +351,13 @@ class _Server:
 def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
         max_clients: int = 16, idle_exit_s: float = 0.0,
         on_serving: Optional[Callable[[], None]] = None) -> int:
-    """Blocking run; returns the process exit code (0 clean, 13 idle).
+    """Blocking run; returns the process exit code (0 clean, 13 stopped).
+
+    ``13`` means a CLEAN stop of ANY kind (idle-watchdog, a shutdown op, or
+    an external stop() call) -- the stop() path is shared, so the code alone
+    cannot attribute the cause. The first stop reason is recorded on the
+    server (``_stop_reason`` / ``_stop_client_pid``) and logged at exit, so
+    attribution comes from the log, not from inferring off exit code 13.
 
     ``on_serving`` is invoked exactly once, right after the pipe bind
     succeeds and the server is live -- the point at which this process is
@@ -345,5 +413,7 @@ def run(pipe_name: str, handle_fn: Callable[[dict], Optional[dict]],
                 pass
     srv.stop()
     code = 13 if srv.stopped else 0
-    _dbg(f"run: exit code={code}")
+    if _is_production_pipe(pipe_name):
+        _dbg(f"run: exit code={code} stop_reason={srv._stop_reason} "
+             f"client_pid={srv._stop_client_pid}")
     return code

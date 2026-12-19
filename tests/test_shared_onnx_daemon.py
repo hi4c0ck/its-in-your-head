@@ -102,8 +102,51 @@ def test_pipe_client_shutdown_stops_server():
         c.close()
         assert state["stopped_by_handler"], "handler must see the shutdown op"
         assert srv.stopped, "stop flag must be set after a shutdown op"
+        assert srv._stop_reason == "shutdown-request", \
+            "a shutdown op must record the shutdown-request stop reason"
+        assert srv._stop_client_pid is not None, \
+            "the requesting client PID must be attributed (GetNamedPipeClientProcessId)"
     finally:
         srv.stop()
+
+
+@_SKIP_NO_WIN
+def test_stop_reason_idle_watchdog():
+    """The idle watchdog records 'idle-watchdog' as the first stop reason
+    (distinct from a shutdown op), so a 13-exit from idle is attributable."""
+    pipe_name = "iwyh-test-idle-" + uuid.uuid4().hex[:8]
+    srv = pipe_server._Server(pipe_name, _echo, max_clients=1, idle_exit_s=0.2)
+    srv.start()
+    try:
+        # The watchdog fires ~idle_exit_s after the last activity; poll until
+        # the stop flag is set (bounded so a regression can't hang the suite).
+        deadline = time.monotonic() + 10.0
+        while not srv.stopped and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert srv.stopped, "idle watchdog must stop the server"
+        assert srv._stop_reason == "idle-watchdog", \
+            f"stop reason must be idle-watchdog, got {srv._stop_reason!r}"
+        assert srv._stop_client_pid is None, "idle stop has no requesting client"
+    finally:
+        srv.stop()
+
+
+def test_stop_reason_external_and_first_wins():
+    """An external stop() records 'external-stop', and only the FIRST setter
+    wins: a pre-set reason is never clobbered by a later stop() call."""
+    srv = pipe_server._Server("iwyh-test-external", _echo,
+                              max_clients=1, idle_exit_s=0.0)
+    # No start(): construct + stop() is cross-platform safe (no pipe API).
+    assert srv._stop_reason is None
+    srv.stop()
+    assert srv._stop_reason == "external-stop", \
+        f"stop() must record external-stop, got {srv._stop_reason!r}"
+    # First-setter-wins: simulate a shutdown reason that already landed; a
+    # subsequent stop() must NOT overwrite it.
+    srv._stop_reason = "shutdown-request"
+    srv.stop()
+    assert srv._stop_reason == "shutdown-request", \
+        "a later stop() must not clobber an already-recorded reason"
 
 
 def test_daemon_spawn_cmdline_shape():
@@ -560,6 +603,8 @@ def test_run_invokes_on_serving_after_bind(monkeypatch):
     class _FakeSrv:
         def __init__(self, *a, **k):
             self._done = False
+            self._stop_reason = None
+            self._stop_client_pid = None
 
         def start(self):
             calls.append("start")
@@ -572,6 +617,8 @@ def test_run_invokes_on_serving_after_bind(monkeypatch):
 
         def stop(self):
             calls.append("stop")
+            if self._stop_reason is None:
+                self._stop_reason = "external-stop"
 
     monkeypatch.setattr(pipe_server, "_Server", lambda *a, **k: _FakeSrv())
     rc = pipe_server.run("test-pipe-x", _echo, max_clients=4,
@@ -597,6 +644,8 @@ def test_run_heartbeat_reasserts_on_serving(monkeypatch):
     class _FakeSrv:
         def __init__(self, *a, **k):
             self._stop = threading.Event()
+            self._stop_reason = None
+            self._stop_client_pid = None
 
         def start(self):
             calls.append("start")
@@ -607,6 +656,8 @@ def test_run_heartbeat_reasserts_on_serving(monkeypatch):
 
         def stop(self):
             calls.append("stop")
+            if self._stop_reason is None:
+                self._stop_reason = "external-stop"
 
     fake_srv = _FakeSrv()
     monkeypatch.setattr(pipe_server, "_Server", lambda *a, **k: fake_srv)

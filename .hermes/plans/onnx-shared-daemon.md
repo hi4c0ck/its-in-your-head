@@ -122,6 +122,21 @@ ownership path inert, so we do NOT delete the A-cutover tail. Rationale:
 `state=running, session=1` (user session, G1 confirmed live) → `stop` → pipe
 gone. One model, N clients, clean stop.
 
+## Owner stop attribution (stop-reason diagnostic, 2026-12-19)
+`pipe_server.run()` exits `code=13` for **any** clean stop — idle, shutdown-op,
+or an external `stop()` all share `_Server.stop()`, so `13` alone is ambiguous.
+To make each owner stop attributable, `pipe_server` now records the **first**
+stop reason + the requesting client PID (`GetNamedPipeClientProcessId` on a
+shutdown-op) and logs `run: stop reason=<idle-watchdog|shutdown-request|
+external-stop>` at the first setter and `run: exit code=13 stop_reason=…
+client_pid=…` at exit. Those log writes are **gated to the production
+`iwyh-onnx` pipe**, so test instances (`iwyh-test-*`) stay out of the shared log.
+**Finding (owners 26768 + 31184):** production owner deaths are
+`idle-watchdog (idle>=600s)` — the **by-design 10-min idle self-exit** (see
+Guarantee G1), NOT an external shutdown loop; the only `shutdown-request` lines
+in the log are test-origin. The transient 4–6 min short-lived owners were the
+gateway-restart churn window, since settled.
+
 ## Remaining manual steps (owner)
 1. Flip `perception.onnx_shared_daemon=true` (POST `/settings` or
    `/onnx-control {action:start}`) and restart-all.
