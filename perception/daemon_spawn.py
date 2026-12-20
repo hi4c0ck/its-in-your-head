@@ -489,15 +489,21 @@ def _acquire_or_spawn(model_dir: Path) -> int:
     age = _registry_start_age_s(reg)
     state = _pid_state(reg_pid) if reg_pid else "DEAD"
     fresh = age is None or age < _STARTUP_GRACE_S
-    # Decision table (2026-12-18 audit): only a proven DEAD or a STALE entry
-    # spawns. A fresh entry that is ALIVE or UNKNOWN coalesces: UNKNOWN is an
-    # access refusal on a pid still in the table -- not exit evidence -- and
-    # waiting it out (bounded by the pipe wait) beats a duplicate spawn.
-    coalesce = fresh and state in ("ALIVE", "UNKNOWN")
+    # In-flight spawn reservation (spawner-level coalescing): a valid registry
+    # entry still inside the startup grace window means a worker was JUST
+    # requested. It may not have materialized yet (WMI spawn is async) or
+    # claimed the owner slot, so every later spawner coalesces onto it instead
+    # of firing a second spawn -- this collapses N concurrent ensure requests
+    # into exactly one Popen. Only a STALE entry (>= grace) or an
+    # absent/pid-0 entry spawns. The worker-level owner mutex is the
+    # independent last line if two slip through; probing that mutex here is
+    # deliberately NOT the reservation (a named-mutex probe has the same
+    # check-then-act gap as the very burst this fixes).
+    coalesce = fresh and reg_pid != 0
     if coalesce:
         _dbg(f"ensure: coalesce pid={reg_pid} state={state} age="
              f"{(f'{age:.0f}s' if age is not None else 'n/a')} -> WAIT "
-             f"(no second spawn)")
+             f"(in-flight owner, no second spawn)")
         return reg_pid
     _dbg(f"ensure: coalesce pid={reg_pid} state={state} age="
          f"{(f'{age:.0f}s' if age is not None else 'n/a')} -> SPAWN")

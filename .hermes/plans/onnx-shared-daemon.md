@@ -172,6 +172,46 @@ fail-closed: a blocked claim means *no owner starts* (bounded, retried next idle
 cycle), never *two owners run* (the G2 two-holder RAM hazard this guard
 prevents). See `worker.py:_owner_lock_dacl` for the full note.
 
+## Spawner-level in-flight reservation (two-level design, 2026-12-19)
+The worker guard above stops a duplicate that **slips through**, but the
+flapping driver is on the **spawner** side: several `ensure_daemon` requests
+arrive in the burst window where no owner is bound yet, and each re-spawns.
+The fix is a **two-level** defense:
+
+1. **Spawner-level coalescing (the atomic reservation).** `_acquire_or_spawn`
+   reserves ONE in-flight spawn: the registry is written **the moment** the WMI
+   spawn returns, and the coalesce decision is now `coalesce = fresh and
+   reg_pid != 0` — a valid entry still inside the startup-grace window is
+   coalesced onto (WAIT), *even while the worker has not materialized / claimed
+   the owner slot yet*. Only a **stale** entry (age ≥ grace) or an
+   absent/pid-0 registry spawns. This is what collapses a burst of N concurrent
+   requests into exactly one `Popen`; the file lock serializes the writers so
+   the first writer's fresh entry is visible to every later spawner.
+   - A **named-mutex probe before spawn was tried and rejected** for the
+     reservation: `A checks (no owner) → B checks (no owner) → both spawn` is
+     the *same* check-then-act TOCTOU moved to the spawner side. The
+     in-flight registry write is synchronous + under the lock, so it does not
+     have that gap.
+2. **Worker-level owner mutex (independent last line).** The `Global\`
+   mutex guard stays as the last line: if two owners *do* slip through (e.g. a
+   stale-entry respawn races a still-alive winner), the second exits before
+   model I/O rather than becoming a second model-holder.
+
+**Proof (tests, both green):**
+- `test_acquire_or_spawn_inflight_reservation` — unit: a fresh in-flight entry
+  coalesces (WAIT, no spawn); a stale entry and a pid-0 registry spawn.
+- `test_inflight_reservation_concurrent_cross_process` — the actual race: 5
+  real spawner **processes**, no owner, the first spawn **delayed 1 s past its
+  claim**, running the real `_acquire_or_spawn` under the real file lock with a
+  marker-recording fake spawn. Asserts **exactly one** spawn fires; the other
+  4 coalesce onto the in-flight entry and WAIT. Windows-gated.
+
+**Activation:** the fix lives in `daemon_spawn.py`; the running gateway holds
+the old module, so it takes effect on a **clean plugin start / restart** (new
+process loads the new spawner). The pre-existing wedged extras are only
+**final cleanup** *after* the new code is live — not the fix itself (manual
+count-restoration to 1 does not stand in for the coalescing).
+
 ## Remaining manual steps (owner)
 1. Flip `perception.onnx_shared_daemon=true` (POST `/settings` or
    `/onnx-control {action:start}`) and restart-all.

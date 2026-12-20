@@ -215,6 +215,95 @@ def test_owner_lock_multiprocess_barrier():
             late.kill()
 
 
+def test_acquire_or_spawn_inflight_reservation(tmp_path, monkeypatch):
+    """Spawner-level atomic in-flight reservation: a just-written registry entry
+    (valid pid, still inside the startup grace window) is COALESCED by every
+    later spawner even though the worker has not materialized / claimed the
+    owner slot yet -- exactly one Popen, the rest WAIT. Only a STALE entry or a
+    pid-0/absent registry spawns. This collapses a burst of N concurrent ensure
+    requests into a single spawn; the worker-level owner mutex stays the
+    independent last line (deliberately NOT used for this reservation)."""
+    from perception import daemon_spawn as ds
+    import json
+
+    def write_reg(started_age_s: float, pid: int = 999999):
+        p = tmp_path / "onnx-workers" / "daemon.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        started = time.strftime("%Y-%m-%dT%H:%M:%S",
+                                time.localtime(time.time() - started_age_s))
+        p.write_text(json.dumps({
+            "pid": pid, "session": 0, "pipe": "iwyh-onnx", "idle_exit_min": 10.0,
+            "started": started, "model_dir": str(tmp_path),
+        }), encoding="utf-8")
+
+    # The first worker's start is DELAYED past its own claim: the pid is not
+    # yet ALIVE (still in the WMI-materialization / pre-claim window).
+    monkeypatch.setattr(ds, "_pid_state", lambda pid: "DEAD")
+    monkeypatch.setattr(ds, "_write_registry", lambda *a, **k: None)
+    spawned = []
+    monkeypatch.setattr(ds, "spawn_daemon_wmi", lambda: spawned.append(1) or 12345)
+
+    # A fresh in-flight entry (just requested, not yet up) -> WAIT, no spawn.
+    write_reg(started_age_s=0)
+    assert ds._acquire_or_spawn(tmp_path) == 999999     # coalesced, in-flight pid
+    assert len(spawned) == 0
+
+    # A stale entry (requested long ago, pid gone) -> SPAWN a clean one.
+    write_reg(started_age_s=300)
+    assert ds._acquire_or_spawn(tmp_path) == 12345
+    assert len(spawned) == 1
+
+    # A pid-0 registry (no owner recorded) -> SPAWN.
+    write_reg(started_age_s=0, pid=0)
+    assert ds._acquire_or_spawn(tmp_path) == 12345
+    assert len(spawned) == 2
+
+
+def test_inflight_reservation_concurrent_cross_process():
+    """The burst race, proved under REAL concurrency: 5 spawner processes, NO
+    owner, and the first spawn DELAYED past its owner-mutex claim (the exact
+    window where a racy check-then-act would spawn a duplicate). Exactly ONE
+    spawn must fire; every other request coalesces onto the in-flight registry
+    entry and WAITs. This is the guarantee the spawner-level in-flight
+    reservation provides -- the worker-level owner mutex is only the
+    independent last line, not this reservation."""
+    import subprocess
+    import tempfile
+    if os.name != "nt":
+        pytest.skip("the in-flight spawner coalesce is the Windows WMI path")
+
+    workdir = Path(tempfile.mkdtemp(prefix="iwyh-inflight-"))
+    (workdir / "onnx-workers").mkdir()
+    # Each spawner runs the REAL _acquire_or_spawn under the REAL file lock,
+    # with a fake WMI spawn that records a marker + DELAYS 1 s (the first
+    # worker's start is late, past its claim). Count markers afterwards.
+    script = (
+        "import sys, os, time\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(ROOT)!r})\n"
+        "from perception import daemon_spawn as ds\n"
+        "model_dir = Path(sys.argv[1]); marker = sys.argv[2]\n"
+        "def fake_spawn():\n"
+        "    with open(os.path.join(str(model_dir), 'onnx-workers', marker), 'w') as f:\n"
+        "        f.write('1')\n"
+        "    time.sleep(1.0)  # delay the first worker's materialization/claim\n"
+        "    return 4242\n"
+        "ds.spawn_daemon_wmi = fake_spawn\n"
+        "with ds._file_lock(model_dir):\n"
+        "    ds._acquire_or_spawn(model_dir)\n"
+    )
+    procs = [
+        subprocess.Popen([sys.executable, "-c", script, str(workdir), f"m-{i}"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for i in range(5)
+    ]
+    for p in procs:
+        p.wait(timeout=90)
+    markers = sorted((workdir / "onnx-workers").glob("m-*"))
+    assert len(markers) == 1, \
+        f"5 concurrent ensure requests must fire exactly ONE spawn, got {len(markers)}: {markers}"
+
+
 def test_daemon_spawn_cmdline_shape():
     """build_daemon_cmdline() must assemble the exact WMI command line
     (windowless launcher + worker.py + shared model dir + manifest + pipe
