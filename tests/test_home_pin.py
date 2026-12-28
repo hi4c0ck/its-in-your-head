@@ -134,7 +134,11 @@ def test_worker_client_data_root_routes_through_pin(tmp_path, monkeypatch):
     assert root == (tmp_path / "profiles" / "plugin-studio"
                    / "plugin-data" / "its-in-your-head")
     model_dir = wc.resolve_model_dir(None)
-    assert str(model_dir).startswith(str(root / "models"))
+    # Option B: the model dir is the CANONICAL shared copy, under the global
+    # root's shared-models/, NOT the per-profile data root's models/ subdir.
+    # Climb out of profiles/plugin-studio -> tmp_path -> shared-models.
+    assert model_dir == (tmp_path / "shared-models"
+                        / "onnx-community--paraphrase-multilingual-MiniLM-L12-v2-ONNX")
     # The interpreter scan candidate homes carry the pinned profile home
     # first, ahead of any ambient HERMES_HOME.
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "default-home"))

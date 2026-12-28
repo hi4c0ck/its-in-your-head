@@ -916,10 +916,52 @@ def _worker_env() -> dict[str, str]:
     return {n: os.environ[n] for n in names if n in os.environ}
 
 
+def _hermes_root() -> Path:
+    """Global Hermes root shared by EVERY profile (any ``profiles/<name>``
+    suffix stripped).
+
+    The single canonical base for cross-profile shared artifacts (e.g. the one
+    ONNX model copy under ``shared-models/``). Resolved from the profile home
+    so that inside a gateway/host-child process (``HERMES_HOME`` = the profile
+    home) every profile climbs out to the SAME global root; without this climb
+    the single-copy contract would silently break per-profile.
+    """
+    # 1) Pin / plugin storage: climb out of the profile data root's home.
+    try:
+        root = resolve_data_root()  # <profile-home>/plugin-data/its-in-your-head
+        home = root.parents[1]       # <profile-home> (or a custom top-level root)
+        return home.parent.parent if home.parent.name == "profiles" else home
+    except Exception:
+        pass
+    # 2) hermes_constants (production gateway / host children).
+    try:
+        from hermes_constants import get_hermes_home, profile_layout_root
+        return Path(profile_layout_root(get_hermes_home()))
+    except Exception:
+        pass
+    # 3) HERMES_HOME env (bare / test env): climb out of a profiles/ dir.
+    env = os.environ.get("HERMES_HOME", "").strip()
+    if env:
+        home = Path(env)
+        return home.parent.parent if home.parent.name == "profiles" else home
+    raise RuntimeError(
+        "its-in-your-head: cannot resolve the Hermes root for the shared model "
+        "dir. Run under Hermes or pass an explicit model dir.")
+
+
+def resolve_shared_model_dir() -> Path:
+    """The canonical shared-models/<model-dir> path, ONE physical copy for
+    every profile. Provisioning target: returned even if not yet created (the
+    downloader creates it). No per-profile fallback."""
+    return _hermes_root() / "shared-models" / _safe_model_dirname(_MODEL_ID_FOR_DIR)
+
+
 def resolve_model_dir(model_dir: str | Path | None = None) -> Path:
     if model_dir is not None:
         return Path(model_dir)
-    return resolve_data_root() / "models" / _safe_model_dirname(_MODEL_ID_FOR_DIR)
+    # Canonical shared dir: install/verify and the shared daemon both resolve
+    # here, so a model provisioned under ANY profile is visible to ALL.
+    return resolve_shared_model_dir()
 
 
 def _pm_env_scan_homes() -> list[Path]:

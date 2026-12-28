@@ -28,6 +28,8 @@ from .worker_client import (
     _safe_model_dirname,
     _scan_pm_env_interpreter,
     _pm_env_scan_homes,
+    _hermes_root,
+    resolve_shared_model_dir,
     ROOT,
 )
 
@@ -92,26 +94,49 @@ def _hermes_home() -> Path:
 
 
 def shared_model_dir() -> Path:
-    """The single shared model dir (global plugin-data), one physical copy."""
-    root = _hermes_home() / "plugin-data" / PLUGIN_ID / "models" / _safe_model_dirname(_MODEL_ID_FOR_DIR)
-    if root.is_dir():
-        return root
-    # Fallback: a per-profile copy (the daemon still serves one model).
-    for home in _pm_env_scan_homes():
-        cand = home / "plugin-data" / PLUGIN_ID / "models" / _safe_model_dirname(_MODEL_ID_FOR_DIR)
-        if cand.is_dir():
-            return cand
-    raise DaemonSpawnError(f"shared ONNX model dir not found under {_hermes_home()}")
+    """Canonical shared ONNX model dir (``<global-root>/shared-models/...``),
+    ONE physical copy for every profile.
+
+    Delegates the path to ``worker_client.resolve_shared_model_dir`` (single
+    source of truth shared with the provisioning/install path) so the daemon
+    and the model installer always agree on the same directory. A missing dir
+    is a hard error, not a silent per-profile fallback.
+    """
+    root = resolve_shared_model_dir()
+    if not root.is_dir():
+        raise DaemonSpawnError(
+            f"shared ONNX model dir not found: {root}\n"
+            f"(run /mirror engine enable to provision it)"
+        )
+    return root
 
 
 def resolve_daemon_venv_python() -> str:
-    """First existing ONNX venv interpreter across the global + profile homes."""
-    homes = _pm_env_scan_homes()
+    """First existing ONNX venv interpreter across the global + profile homes.
+
+    The venv is provisioned once under a profile's ``environments/`` dir; the
+    ``profiles/*/environments/...`` glob only matches when scanned from the
+    GLOBAL root, so we add the root (and the profile home) to the candidate
+    homes. Otherwise a spawn initiated outside the provisioning profile cannot
+    find the interpreter and the shared daemon silently fails to start there.
+    """
+    homes = list(_pm_env_scan_homes())
     try:
-        homes.insert(0, _hermes_home())
+        homes.append(_hermes_home())
     except Exception:
         pass
-    py = _scan_pm_env_interpreter(homes)
+    try:
+        homes.append(_hermes_root())  # global root: profiles/*/environments/* glob
+    except Exception:
+        pass
+    seen = set()
+    uniq = []
+    for h in homes:
+        h = Path(h)
+        if h not in seen:
+            seen.add(h)
+            uniq.append(h)
+    py = _scan_pm_env_interpreter(uniq)
     if not py:
         raise DaemonSpawnError("ONNX venv not provisioned (run /mirror engine enable)")
     return py
